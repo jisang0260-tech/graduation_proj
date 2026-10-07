@@ -1,0 +1,2 @@
+# Add API dependencies here and pin versions agreed by the team.
+# The current entry point uses only the Python standard library.

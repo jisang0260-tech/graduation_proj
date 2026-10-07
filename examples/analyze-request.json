@@ -1,0 +1,30 @@
+{
+  "schema_version": "1.1",
+  "site": "coupang",
+  "product": {
+    "product_id": "example-product-id",
+    "title": "연결 형식 설명용 가상 상품"
+  },
+  "collection": {
+    "parser_version": "example-1",
+    "collected_at": "2026-10-07T00:00:00+09:00",
+    "by_rating": [
+      {"rating": 1, "status": "OK", "collected": 0, "excluded": {"empty": 0, "duplicate": 0, "sponsored": 0, "over_limit": 0}},
+      {"rating": 2, "status": "OK", "collected": 0, "excluded": {"empty": 0, "duplicate": 0, "sponsored": 0, "over_limit": 0}},
+      {"rating": 3, "status": "OK", "collected": 0, "excluded": {"empty": 0, "duplicate": 0, "sponsored": 0, "over_limit": 0}},
+      {"rating": 4, "status": "OK", "collected": 1, "excluded": {"empty": 0, "duplicate": 0, "sponsored": 0, "over_limit": 0}},
+      {"rating": 5, "status": "OK", "collected": 0, "excluded": {"empty": 0, "duplicate": 0, "sponsored": 0, "over_limit": 0}}
+    ],
+    "failed_ratings": []
+  },
+  "reviews": [
+    {
+      "review_id": "example-review-id",
+      "rating": 4,
+      "body": "API 연결 형식을 보여 주기 위한 가상 리뷰입니다.",
+      "written_at": null,
+      "option": null,
+      "truncated": false
+    }
+  ]
+}
