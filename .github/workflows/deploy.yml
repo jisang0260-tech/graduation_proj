@@ -39,6 +39,7 @@ jobs:
           python -m unittest discover -s tests -p 'test_*.py' -v
           node --test tests/test_extension.cjs
           bash -n scripts/bootstrap-github-aws.sh
+          bash -n scripts/recover-missing-store.sh
       - name: Validate and build SAM
         run: |
           sam validate --lint --template-file template3.yaml

@@ -62,6 +62,15 @@ GitHub 역할은 해당 스택·함수·테이블·배포 버킷·실행 역할�
 API Gateway 생성·교체 권한은 API ID가 생성 후 정해지므로 서울 리전의 API 리소스 범위에 둔다.
 AWS 장기 access key는 GitHub에 저장하지 않는다.
 
+### 기존 Lambda가 없어 롤백까지 실패한 경우
+
+`cloudh-dom-store`가 실제로는 없는데 CloudFormation에 남아 있으면 업데이트와 롤백이 모두 실패할 수 있다.
+이 경우 `scripts/recover-missing-store.sh`를 CloudShell에 올려 `bash ~/recover-missing-store.sh`로 실행한다.
+스크립트는 계정과 스택 상태를 확인하고 스택에 기록된 패키지·실행 역할로 같은 Lambda를 복원한 뒤 롤백을 재개한다.
+테이블을 변경하거나 스택을 삭제하지 않는다. 마지막 상태가 `UPDATE_ROLLBACK_COMPLETE`이면 Actions를 재실행한다.
+GitHub 배포 역할에는 롤백 재개 권한이 없으므로 이 일회성 복구는 CloudShell에서 수행한다.
+[AWS의 롤백 재개 안내](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/using-cfn-updating-stacks-continueupdaterollback.html)를 따른다.
+
 스크립트 마지막 출력 두 줄을 GitHub Settings → Secrets and variables → Actions → Variables에 등록한다.
 이번 계정의 등록 값은 다음과 같다. 계정을 바꾸면 새 계정에서 스크립트를 실행하고 두 값을 교체한다.
 
