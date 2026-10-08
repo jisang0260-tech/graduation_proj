@@ -1,0 +1,109 @@
+name: Deploy TrustLens
+
+on:
+  push:
+    branches: [main] # main에 반영된 변경만 실제 배포한다.
+    paths: ['back/**', 'backend/**', 'template3.yaml', 'samconfig.template3.toml', 'scripts/**', 'tests/**', 'extension/**', 'requirements-ci.txt', '.github/workflows/deploy.yml']
+  pull_request:
+    branches: [main] # PR은 검증만 하고 AWS 배포 권한을 받지 않는다.
+    paths: ['back/**', 'backend/**', 'template3.yaml', 'samconfig.template3.toml', 'scripts/**', 'tests/**', 'extension/**', 'requirements-ci.txt', '.github/workflows/deploy.yml']
+  workflow_dispatch: # CloudShell 역할 설정 후 수동으로 재실행할 수도 있다.
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudh-dom-${{ github.ref }}
+  cancel-in-progress: false # 진행 중인 CloudFormation 업데이트를 중단하지 않는다.
+
+env:
+  AWS_REGION: ap-northeast-2
+  SAM_CLI_TELEMETRY: '0'
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - uses: aws-actions/setup-sam@f84ec7d548307efafe33230528756de3c5841a17 # v2
+      - name: Test Python and extension
+        run: |
+          python -m pip install -r requirements-ci.txt
+          python -m unittest discover -s tests -p 'test_*.py' -v
+          node --test tests/test_extension.cjs
+          bash -n scripts/bootstrap-github-aws.sh
+      - name: Validate and build SAM
+        run: |
+          sam validate --lint --template-file template3.yaml
+          sam build --template-file template3.yaml --build-dir .aws-sam/template3
+
+  deploy:
+    needs: validate
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write # GitHub OIDC로 임시 AWS 자격 증명을 받는다.
+    env:
+      AWS_ROLE_ARN: ${{ vars.AWS_ROLE_ARN }}
+      AWS_ARTIFACTS_BUCKET: ${{ vars.AWS_ARTIFACTS_BUCKET }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Check deployment settings
+        run: |
+          test -n "$AWS_ROLE_ARN" || { echo '::error::Repository variable AWS_ROLE_ARN is missing'; exit 1; }
+          test -n "$AWS_ARTIFACTS_BUCKET" || { echo '::error::Repository variable AWS_ARTIFACTS_BUCKET is missing'; exit 1; }
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - uses: aws-actions/setup-sam@f84ec7d548307efafe33230528756de3c5841a17 # v2
+      - uses: aws-actions/configure-aws-credentials@4a1596c86fd706dc0521e32f0121ad1a6d1adb74 # v6
+        with:
+          role-to-assume: ${{ env.AWS_ROLE_ARN }}
+          role-session-name: trustlens-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+          retry-max-attempts: 3
+      - name: Build and update cloudh-dom
+        run: |
+          sam build --template-file template3.yaml --build-dir .aws-sam/template3
+          sam deploy --template-file .aws-sam/template3/template.yaml \
+            --config-file "$PWD/samconfig.template3.toml" \
+            --s3-bucket "$AWS_ARTIFACTS_BUCKET" --s3-prefix cloudh-dom \
+            --no-confirm-changeset --no-fail-on-empty-changeset
+      - name: Export deployed endpoints and extension ZIP
+        id: package
+        run: |
+          mkdir -p tmp
+          aws cloudformation describe-stacks --stack-name cloudh-dom \
+            --query 'Stacks[0].Outputs' --output json > tmp/stack-outputs.json
+          python scripts/make_extension.py --outputs tmp/stack-outputs.json --output tmp/trustlens-extension.zip
+          python - <<'PY'
+          import json, os
+          values = {item['OutputKey']: item['OutputValue'] for item in json.load(open('tmp/stack-outputs.json'))}
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+              summary.write('### cloudh-dom endpoints\n\n')
+              for key in ['StoreUrl', 'ResultUrl', 'TableName', 'FunctionNames']:
+                  summary.write(f"- {key}: `{values[key]}`\n")
+              summary.write('\nLambda bodies are placeholders (HTTP 501); business logic is not implemented.\n')
+          PY
+      - name: Save deployment outputs
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: trustlens-deployment
+          path: |
+            tmp/stack-outputs.json
+            tmp/trustlens-extension.zip
+          retention-days: 7
+      - name: Verify live routes, functions and permissions
+        run: |
+          python -m pip install -r requirements-ci.txt
+          python scripts/smoke_deploy.py --outputs tmp/stack-outputs.json --region "$AWS_REGION"
