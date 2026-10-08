@@ -1,0 +1,61 @@
+# 최소 흐름: 확장 프로그램 → POST /dom → Lambda → DynamoDB 저장 → 저장 ID 응답.
+# 빌드: sam build -t template3.yaml --build-dir .aws-sam/template3
+# 배포: sam deploy -t .aws-sam/template3/template.yaml --guided --stack-name cloudh-dom --region ap-northeast-2
+# cloudh-dom 스택으로 배포한다. 기존 cloudh 분석 스택과 별개로 사용한다.
+AWSTemplateFormatVersion: '2010-09-09' # CloudFormation 문서 형식.
+Transform: AWS::Serverless-2016-10-31 # SAM 문법 사용.
+Description: TrustLens DOM storage # 리뷰 수집 데이터 저장만 수행한다.
+
+Resources: # API, Lambda 하나, 테이블 하나.
+  DomApi: # 확장 프로그램의 JSON 요청을 받는다.
+    Type: AWS::Serverless::HttpApi # 간단한 HTTP API. API key는 사용하지 않는다.
+    Properties: # API 설정.
+      CorsConfiguration: # 브라우저 호출의 사전 요청과 응답 헤더를 API가 처리한다.
+        AllowOrigins: ['*'] # 모든 출처 허용.
+        AllowMethods: [POST] # 데이터 저장 요청만 허용.
+        AllowHeaders: [Content-Type] # JSON 요청 헤더 허용.
+
+  StoreFunction: # 받은 리뷰를 그대로 DB에 저장하는 Lambda.
+    Type: AWS::Serverless::Function # 함수와 실행 역할을 SAM이 만든다.
+    Properties: # Lambda 설정.
+      FunctionName: !Sub '${AWS::StackName}-store' # cloudh-dom-store.
+      Runtime: python3.12 # Python 3.12 실행 환경.
+      CodeUri: backend/lambda/store/ # 최소 저장 코드가 있는 폴더.
+      Handler: app.lambda_handler # app.py의 lambda_handler 실행.
+      MemorySize: 128 # 메모리 128MB.
+      Timeout: 10 # 저장 요청 실행 제한 10초.
+      Environment: # 코드가 읽을 환경변수.
+        Variables: # 코드에 실제 테이블 이름 전달.
+          TABLE_NAME: !Ref DomTable # !Ref는 생성된 테이블 이름을 가져온다.
+      Policies: # 저장에 필요한 권한만 짧게 작성한다.
+        - Statement: # 테이블 접근 설정.
+            - Effect: Allow # 아래 저장 작업 허용.
+              Action: dynamodb:PutItem # 새 항목 저장 권한.
+              Resource: !GetAtt DomTable.Arn # 이 테이블에만 적용.
+      Events: # API 요청과 Lambda 연결.
+        SaveDom: # 저장 요청.
+          Type: HttpApi # 위 HTTP API 사용.
+          Properties: # 연결 정보.
+            ApiId: !Ref DomApi # 위에서 만든 API.
+            Path: /dom # 확장 프로그램이 POST할 경로.
+            Method: POST # JSON 본문을 Lambda에 전달.
+
+  DomTable: # 요청 하나당 항목 하나를 저장한다.
+    Type: AWS::DynamoDB::Table # DynamoDB 테이블 생성.
+    DeletionPolicy: Retain # 스택을 삭제해도 저장 데이터는 남긴다.
+    UpdateReplacePolicy: Retain # 테이블 교체 시 기존 데이터도 남긴다.
+    Properties: # 테이블 설정.
+      TableName: !Sub '${AWS::StackName}-reviews' # cloudh-dom-reviews.
+      BillingMode: PAY_PER_REQUEST # 사용량 기준 과금.
+      AttributeDefinitions: # 키만 미리 정의. input과 createdAt은 저장 코드가 넣는다.
+        - AttributeName: recordId # 저장 요청의 고유 ID.
+          AttributeType: S # 문자열 ID.
+      KeySchema: # 조회 기준.
+        - AttributeName: recordId # UUID로 항목을 구분한다.
+          KeyType: HASH # 파티션 키.
+
+Outputs: # 배포 후 사용할 값.
+  StoreUrl: # 확장 프로그램 팝업에 붙여 넣을 주소.
+    Value: !Sub 'https://${DomApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/dom' # 기본 스테이지의 POST 주소.
+  TableName: # AWS 콘솔에서 데이터 확인 시 사용할 이름.
+    Value: !Ref DomTable # 생성된 테이블 이름.

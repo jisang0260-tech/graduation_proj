@@ -1,0 +1,2 @@
+# boto3와 botocore는 AWS Lambda Python 런타임에 포함되어 있다.
+# 별도로 설치해야 할 라이브러리는 없다.
