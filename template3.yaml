@@ -40,10 +40,10 @@ Resources: # REST API 하나, Lambda 다섯 개, 공통 역할 하나, 기존 DB
         - !Sub 'arn:${AWS::Partition}:iam::aws:policy/AmazonDynamoDBFullAccess' # DynamoDB 전체 접근.
         - !Sub 'arn:${AWS::Partition}:iam::aws:policy/AmazonBedrockFullAccess' # 모델 미정 상태의 Bedrock 전체 접근.
 
-  StoreFunction: # 기존 논리 ID와 함수 이름을 유지해 같은 Lambda의 코드를 갱신한다.
+  SubmitFunction: # 삭제한 기존 StoreFunction과 구분하여 새 Lambda를 생성한다.
     Type: AWS::Serverless::Function # POST 담당 Lambda.
     Properties: # 이 함수의 이름과 코드 위치.
-      FunctionName: !Sub '${AWS::StackName}-store' # cloudh-dom-store.
+      FunctionName: !Sub '${AWS::StackName}-submit' # cloudh-dom-submit.
       CodeUri: back/lambda/store/ # 이 폴더만 별도 패키지로 올린다.
       Role: !GetAtt LambdaExecutionRole.Arn # DynamoDB와 Bedrock 전체 접근 역할.
       Events: # API 요청과 Lambda 연결.
@@ -111,6 +111,6 @@ Outputs: # 배포 후 사용할 값.
   RestApiId: # 배포 확인용 REST API ID.
     Value: !Ref DomRestApi # 기존 HTTP API ID와 다르다.
   FunctionNames: # 배포 후 다섯 함수의 진입점과 역할을 검사할 때 사용한다.
-    Value: !Join [',', [!Ref StoreFunction, !Ref FetchFunction, !Ref PreprocessFunction, !Ref AnalyzeFunction, !Ref CombineFunction]] # 쉼표로 구분한 함수 이름.
+    Value: !Join [',', [!Ref SubmitFunction, !Ref FetchFunction, !Ref PreprocessFunction, !Ref AnalyzeFunction, !Ref CombineFunction]] # 쉼표로 구분한 함수 이름.
   TableName: # AWS 콘솔에서 데이터 확인 시 사용할 이름.
     Value: !Ref DomTable # 생성된 테이블 이름.

@@ -7,7 +7,7 @@
 
 | 폴더 / 파일 | AWS 함수 | API 연결 |
 | --- | --- | --- |
-| `back/lambda/store/lambda.py` | `cloudh-dom-store` | POST `/api/v1/reviews/analyze` |
+| `back/lambda/store/lambda.py` | `cloudh-dom-submit` | POST `/api/v1/reviews/analyze` |
 | `back/lambda/fetch/lambda.py` | `cloudh-dom-fetch` | GET `/api/v1/reviews/analyze/{analysisId}` |
 | `back/lambda/preprocess/lambda.py` | `cloudh-dom-preprocess` | 없음 |
 | `back/lambda/analyze/lambda.py` | `cloudh-dom-analyze` | 없음 |
@@ -62,12 +62,19 @@ GitHub 역할은 해당 스택·함수·테이블·배포 버킷·실행 역할�
 API Gateway 생성·교체 권한은 API ID가 생성 후 정해지므로 서울 리전의 API 리소스 범위에 둔다.
 AWS 장기 access key는 GitHub에 저장하지 않는다.
 
-### 기존 Lambda가 없어 롤백까지 실패한 경우
+### 기존 Lambda를 의도적으로 삭제한 경우
 
 `cloudh-dom-store`가 실제로는 없는데 CloudFormation에 남아 있으면 업데이트와 롤백이 모두 실패할 수 있다.
-이 경우 `scripts/recover-missing-store.sh`를 CloudShell에 올려 `bash ~/recover-missing-store.sh`로 실행한다.
-스크립트는 계정과 스택 상태를 확인하고 스택에 기록된 패키지·실행 역할로 같은 Lambda를 복원한 뒤 롤백을 재개한다.
-테이블을 변경하거나 스택을 삭제하지 않는다. 마지막 상태가 `UPDATE_ROLLBACK_COMPLETE`이면 Actions를 재실행한다.
+이번 전환에서는 삭제된 함수를 복원하지 않고 새 논리 ID `SubmitFunction`, 새 이름 `cloudh-dom-submit`으로 생성한다.
+먼저 CloudShell에서 아래 명령으로 삭제된 기존 함수의 롤백만 건너뛴다.
+
+```bash
+aws cloudformation continue-update-rollback --stack-name cloudh-dom --resources-to-skip StoreFunction --region ap-northeast-2
+aws cloudformation wait stack-rollback-complete --stack-name cloudh-dom --region ap-northeast-2
+```
+
+`UPDATE_ROLLBACK_COMPLETE` 이후 Actions를 실행하면 새 함수 5개를 생성하고 이전 함수의 스택 기록을 제거한다.
+테이블은 그대로 유지한다. 이 건너뛰기 명령은 이번에 확인된 삭제 상태에만 사용한다.
 GitHub 배포 역할에는 롤백 재개 권한이 없으므로 이 일회성 복구는 CloudShell에서 수행한다.
 [AWS의 롤백 재개 안내](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/using-cfn-updating-stacks-continueupdaterollback.html)를 따른다.
 
