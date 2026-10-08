@@ -2,11 +2,19 @@
 
 TrustLens AWS SAM 인프라. `Documents/cloudh`의 템플릿과 Lambda 진입점을 가져왔다.
 
-## 리뷰 추출과 DB 저장부터 시험하기
+## 현재 배포: REST API · Lambda 5개 · GitHub Actions
 
-`template3.yaml`은 **확장 프로그램 → API Gateway → 저장 Lambda 하나 → DynamoDB**만 구성한다.
-`extension` 폴더에 Chrome 확장 프로그램, `backend/lambda/store`에 구현된 저장 코드가 있다.
-배포와 설치 순서는 [template3 사용법](docs/template3.md)을 따른다. 기존 분석용 템플릿과는 별개다.
+`template3.yaml`을 서울 리전 `cloudh-dom` 스택에 배포한다.
+코드는 `back/lambda/{store,fetch,preprocess,analyze,combine}/lambda.py`로 구분한다.
+POST는 store, GET은 fetch에 연결하고 나머지 세 함수는 API에 연결하지 않는다.
+다섯 함수 모두 DynamoDB·Bedrock FullAccess 실행 역할을 공유한다.
+현재 함수 본문은 501 미구현 응답만 반환한다. 저장·조회·분석 로직은 담당자가 작성한다.
+
+main에 코드나 템플릿을 push하면 `.github/workflows/deploy.yml`이 검증 후 기존 스택을 자동 업데이트한다.
+AWS 최초 설정, 새 API 주소, 확장 ZIP 다운로드는 [template3 사용법](docs/template3.md)을 따른다.
+기존 HTTP API는 REST API로 교체되므로 이전 `/dom` 주소 대신 배포 Outputs의 새 주소를 사용한다.
+
+아래 콘솔 배포 안내는 이전 `template.yaml`/`cloudh` 구성에 대한 기록이며 현재 CI/CD 대상과 다르다.
 
 ## 명령어 없이 AWS 콘솔에서 첫 배포
 
