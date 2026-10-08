@@ -62,11 +62,19 @@ GitHub 역할은 해당 스택·함수·테이블·배포 버킷·실행 역할�
 API Gateway 생성·교체 권한은 API ID가 생성 후 정해지므로 서울 리전의 API 리소스 범위에 둔다.
 AWS 장기 access key는 GitHub에 저장하지 않는다.
 
-### 기존 Lambda를 의도적으로 삭제한 경우
+스크립트 마지막 출력 두 줄을 GitHub Settings → Secrets and variables → Actions → Variables에 등록한다.
+이번 계정의 등록 값은 다음과 같다. 계정을 바꾸면 새 계정에서 스크립트를 실행하고 두 값을 교체한다.
+
+```text
+AWS_ROLE_ARN=arn:aws:iam::609898225725:role/cloudh-dom-github-deploy
+AWS_ARTIFACTS_BUCKET=609898225725-cloudh-dom-sam-ap-northeast-2
+```
+
+## 이번 전환에서 삭제된 기존 Lambda 처리
 
 `cloudh-dom-store`가 실제로는 없는데 CloudFormation에 남아 있으면 업데이트와 롤백이 모두 실패할 수 있다.
 이번 전환에서는 삭제된 함수를 복원하지 않고 새 논리 ID `SubmitFunction`, 새 이름 `cloudh-dom-submit`으로 생성한다.
-먼저 CloudShell에서 아래 명령으로 삭제된 기존 함수의 롤백만 건너뛴다.
+CloudShell에서 아래 명령으로 삭제된 기존 함수의 롤백만 건너뛰는 처리를 완료했다. 재실행할 필요 없다.
 
 ```bash
 aws cloudformation continue-update-rollback --stack-name cloudh-dom --resources-to-skip StoreFunction --region ap-northeast-2
@@ -77,14 +85,6 @@ aws cloudformation wait stack-rollback-complete --stack-name cloudh-dom --region
 테이블은 그대로 유지한다. 이 건너뛰기 명령은 이번에 확인된 삭제 상태에만 사용한다.
 GitHub 배포 역할에는 롤백 재개 권한이 없으므로 이 일회성 복구는 CloudShell에서 수행한다.
 [AWS의 롤백 재개 안내](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/using-cfn-updating-stacks-continueupdaterollback.html)를 따른다.
-
-스크립트 마지막 출력 두 줄을 GitHub Settings → Secrets and variables → Actions → Variables에 등록한다.
-이번 계정의 등록 값은 다음과 같다. 계정을 바꾸면 새 계정에서 스크립트를 실행하고 두 값을 교체한다.
-
-```text
-AWS_ROLE_ARN=arn:aws:iam::609898225725:role/cloudh-dom-github-deploy
-AWS_ARTIFACTS_BUCKET=609898225725-cloudh-dom-sam-ap-northeast-2
-```
 
 ## 이후 자동 배포
 
@@ -105,6 +105,19 @@ PR은 검증만 하고 AWS 배포 역할을 받지 않는다. 문서만 변경�
 AWS 콘솔에서 직접 코드를 수정해도 이 워크플로는 시작되지 않는다. 다음 코드 배포 시 저장소의 코드로 갱신될 수 있으므로 코드 수정은 저장소에서 한다.
 
 ## 배포 결과와 확장 프로그램
+
+2026-10-08 서울 리전에서 실제 배포와 코드 변경 후 자동 재배포를 확인했다.
+
+- [REST API·Lambda 5개 생성 및 검증 성공](https://github.com/jisang0260-tech/123/actions/runs/37724435430).
+- [접수 Lambda 코드 수정 push 후 자동 재배포 성공](https://github.com/jisang0260-tech/123/actions/runs/37724763082).
+- 재배포 변경 집합에는 `SubmitFunction`과 `DomRestApi`가 교체 없이 표시됐다. 실제 리소스 업데이트 이벤트는 `SubmitFunction`에 발생했다.
+- 변경된 POST 응답 문구를 실제 호출로 확인했다. API ID·주소, 함수 이름 5개, 테이블 이름은 이전 배포와 동일했다.
+- GET/POST 연결, 함수 5개의 실행 설정, FullAccess 정책 3개, 기존 DB 키 검증이 통과했다. 저장·분석 기능은 아직 구현하지 않았다.
+
+```text
+POST https://li3n34nce1.execute-api.ap-northeast-2.amazonaws.com/api/v1/reviews/analyze
+GET  https://li3n34nce1.execute-api.ap-northeast-2.amazonaws.com/api/v1/reviews/analyze/{analysisId}
+```
 
 Actions 실행 화면의 Artifacts → `trustlens-deployment`를 받으면 다음 파일이 있다.
 
