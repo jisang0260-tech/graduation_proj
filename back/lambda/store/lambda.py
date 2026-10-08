@@ -5,5 +5,5 @@ def lambda_handler(event, context):
     return {
         "statusCode": 501,
         "headers": {"Content-Type": "application/json"},
-        "body": '{"error":"NOT_IMPLEMENTED","function":"store"}',
+        "body": '{"error":"NOT_IMPLEMENTED","function":"store","message":"Storage logic is not implemented yet."}',
     }
