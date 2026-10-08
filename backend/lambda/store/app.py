@@ -4,7 +4,7 @@ import base64
 import json
 import os
 import time
-from decimal import Decimal
+from decimal import Decimal, DecimalException
 from uuid import uuid4
 
 import boto3
@@ -39,13 +39,13 @@ def lambda_handler(event, context):
             or not review["body"].strip() for review in reviews
         ):
             return response(400, {"error": "reviews에 본문이 있는 리뷰를 넣어주세요."})
-    except (ValueError, TypeError, AttributeError):
+    except (ValueError, TypeError, AttributeError, RecursionError):
         return response(400, {"error": "올바른 JSON 요청이 아닙니다."})
 
     record_id = str(uuid4())
     try:
         # JSON의 소수는 Decimal로 읽어 DynamoDB 숫자 타입으로 저장한다.
         table.put_item(Item={"recordId": record_id, "createdAt": int(time.time()), "input": data})
-    except (BotoCoreError, ClientError, ValueError, TypeError):
+    except (BotoCoreError, ClientError, ValueError, TypeError, DecimalException, RecursionError):
         return response(500, {"error": "DB 저장에 실패했습니다."})
     return response(201, {"recordId": record_id, "reviewCount": len(reviews)})
