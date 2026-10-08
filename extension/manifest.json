@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "TrustLens 리뷰 저장",
+  "version": "0.1.0",
+  "description": "버튼을 누르면 현재 쿠팡 페이지의 리뷰 최대 10개를 AWS에 저장합니다.",
+  "permissions": ["activeTab", "scripting", "storage"],
+  "host_permissions": ["https://*.execute-api.ap-northeast-2.amazonaws.com/*"],
+  "background": {"service_worker": "background.js"},
+  "action": {"default_popup": "popup.html"}
+}

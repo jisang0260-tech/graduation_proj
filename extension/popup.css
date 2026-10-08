@@ -1,0 +1,7 @@
+body { width: 320px; margin: 0; padding: 20px; font: 14px/1.5 system-ui, sans-serif; color: #182b3e; background: #fafbfc; }
+h1 { margin: 0; font-size: 22px; }
+label { display: block; margin-top: 18px; font-weight: 600; }
+input, button { box-sizing: border-box; width: 100%; margin-top: 8px; padding: 10px; border: 1px solid #cbd5e1; border-radius: 7px; font: inherit; }
+button { color: white; background: #245cb7; border: none; cursor: pointer; }
+button:disabled { opacity: .55; cursor: wait; }
+#status { overflow-wrap: anywhere; white-space: pre-line; }
