@@ -1,0 +1,10 @@
+# Measurement data and analysis output stay on the measuring PC.
+*.csv
+sampling_results.json
+invalid_rows.json
+captures/
+results/
+build/
+__pycache__/
+*.py[cod]
+.venv/
