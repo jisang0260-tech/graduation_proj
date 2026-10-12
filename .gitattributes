@@ -1,2 +1,0 @@
-# CloudShell과 GitHub Ubuntu에서 실행할 셸 스크립트는 LF로 유지한다.
-*.sh text eol=lf

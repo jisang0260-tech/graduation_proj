@@ -1,8 +1,0 @@
-{
-  "site": "coupang",
-  "productId": "example-product-id",
-  "reviews": [
-    {"body": "저장 흐름을 시험하기 위한 가상 리뷰입니다."},
-    {"body": "이 데이터에는 작성자 이름이나 쿠키를 포함하지 않습니다."}
-  ]
-}
