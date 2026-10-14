@@ -1,5 +1,7 @@
 # CSV 기록 엔진
 
+사용자가 실행할 때는 프로젝트 루트의 `OpenRecorder.cmd`를 더블클릭합니다. 포트·속도·시간·CSV 경로를 고르고 저장·중지 버튼으로 조작하는 화면은 `RecorderWindow.cs`에 있습니다. [사용 안내](../docs/recording.md)를 참고하세요.
+
 Windows .NET Framework의 `System.IO.Ports.SerialPort`로 기존 GY61CsvTest 펌웨어의 16개 데이터 열을 받아 분석기와 호환되는 18개 열의 CSV를 저장합니다.
 
 `CaptureEngine.Run`에 포트·목표 Hz·시간·저장 경로와 취소 콜백을 전달합니다. 실제 포트 구현은 `SerialConnection`, 단조 증가 시계는 `CaptureClock`입니다. 엔진은 시작·중지 명령과 포트 해제를 처리하며 기존 파일을 덮어쓰지 않습니다.
