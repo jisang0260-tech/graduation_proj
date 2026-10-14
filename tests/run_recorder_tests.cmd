@@ -1,0 +1,22 @@
+@echo off
+setlocal
+pushd "%~dp0.."
+set "RECORDER_CSC=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+if not exist "%RECORDER_CSC%" set "RECORDER_CSC=%WINDIR%\Microsoft.NET\Framework\v4.0.30319\csc.exe"
+if not exist "%RECORDER_CSC%" (
+  echo Windows .NET Framework 4 C# compiler was not found.
+  popd
+  exit /b 1
+)
+set "RECORDER_TEST_EXE=%TEMP%\Gy61RecorderTests-%RANDOM%-%RANDOM%.exe"
+"%RECORDER_CSC%" /nologo /codepage:65001 /target:exe /out:"%RECORDER_TEST_EXE%" /reference:System.dll recorder\CaptureModels.cs recorder\CaptureEngine.cs tests\RecorderTests.cs
+if errorlevel 1 (
+  popd
+  exit /b 1
+)
+"%RECORDER_TEST_EXE%"
+set "RECORDER_TEST_STATUS=%ERRORLEVEL%"
+if exist "%RECORDER_TEST_EXE%" del "%RECORDER_TEST_EXE%"
+popd
+if /i not "%~1"=="--no-pause" pause
+exit /b %RECORDER_TEST_STATUS%
