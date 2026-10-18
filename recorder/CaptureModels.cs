@@ -32,6 +32,7 @@ namespace SensorRecorder
         public const string Columns = "seq,tick,device_us,acq_us,missed_ticks,short_writes,target_hz,s1_x,s1_y,s1_z,s2_x,s2_y,s2_z,s3_x,s3_y,s3_z";
         public ulong Sequence, DeviceUs, MissedTicks, ShortWrites, Rate;
         public string Csv;
+        public int[] Axes;
 
         public static bool TryParse(string line, out SensorFrame frame)
         {
@@ -44,8 +45,10 @@ namespace SensorRecorder
                 if (!UInt64.TryParse(fields[i], NumberStyles.None, CultureInfo.InvariantCulture, out values[i])) return false;
                 if (i >= 7 && values[i] > 4095) return false;
             }
+            int[] axes = new int[9];
+            for (int i = 0; i < axes.Length; i++) axes[i] = (int)values[i + 7];
             frame = new SensorFrame { Sequence = values[0], DeviceUs = values[2],
-                MissedTicks = values[4], ShortWrites = values[5], Rate = values[6], Csv = line };
+                MissedTicks = values[4], ShortWrites = values[5], Rate = values[6], Csv = line, Axes = axes };
             return true;
         }
     }
