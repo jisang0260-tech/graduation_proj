@@ -19,11 +19,11 @@ Python 표준 라이브러리만 사용합니다. 입력 CSV는 수정하지 않
 
 | 열 | 의미 |
 |---|---|
-| `run` | 테스트 조건: 예를 들어 `500hz`, `1000hz`, `max` |
-| `pc_rx_us` | PC 기록기가 행을 처리한 시각. 조건별 PC 타이머 기준 µs |
-| `seq` | 실제로 9개 ADC 값을 읽은 프레임 순번, 0부터 시작 |
+| `run` | 테스트 조건: `500hz`, `1000hz`, `max`. 가상 데이터에는 `demo_` 접두사 |
+| `pc_rx_us` | PC가 행을 처리한 시각. 새 파형 프로그램에서는 해당 Record 시작 후 µs |
+| `seq` | 실제로 9개 ADC 값을 읽은 프레임 순번. 연결 스트림은 0부터 시작하며 Record 첫 행은 0이 아닐 수 있음 |
 | `tick` | 목표 주기 순번. 건너뛴 목표 주기도 포함 |
-| `device_us` | 보드의 해당 측정 시작 후 프레임 읽기 시작 시각, µs |
+| `device_us` | 보드의 연결 스트림 시작 후 프레임 읽기 시작 시각, µs. Record마다 초기화하지 않음 |
 | `acq_us` | 9개 ADC 값을 순서대로 읽는 데 걸린 시간, µs |
 | `missed_ticks` | 늦어서 건너뛴 목표 주기의 누적 수 |
 | `short_writes` | 보드가 CSV 행을 끝까지 쓰지 못한 누적 수 |
@@ -48,6 +48,8 @@ acquisition_hz = (마지막 seq − 첫 seq) / 측정 구간
 
 - `missing_received_frames_between_first_last`: 수신된 첫 행과 마지막 행 사이에서 `seq`가 건너뛴 수. 수신 시작 전과 종료 후의 프레임은 이 집계에서 확인하지 않습니다.
 - `missed_scheduled_ticks`: 보드가 목표 시각을 따라가지 못하고 건너뛴 주기 수. `seq` 누락과 의미가 다릅니다.
+
+새 파형 프로그램의 Record CSV에서는 `missed_scheduled_ticks`와 `short_writes`가 연결 스트림 시작부터 누적한 값입니다. Record 이전의 횟수도 포함될 수 있습니다. Record 내 첫·마지막 행 사이의 수신 누락과 평균 Hz는 해당 CSV 범위로 계산합니다.
 - `duplicate_or_reversed_sequence` / `nonmonotonic_device_time`: 순번 또는 보드 시각이 증가하지 않은 구간 수.
 - `dt_median_us`, `dt_p99_us`, `dt_max_us`: 일반적인 간격, 상위 1% 경계 간격과 최대 간격.
 - 상세 데이터의 `receive_gap`: 연속 수신 행 사이에 실제 읽기 순번이 빠짐.
