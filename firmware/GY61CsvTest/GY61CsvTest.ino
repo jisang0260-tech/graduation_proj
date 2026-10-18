@@ -4,6 +4,7 @@
 // Sensor 1 XYZ, sensor 2 XYZ, sensor 3 XYZ.
 constexpr uint8_t PINS[9] = {4, 5, 6, 7, 8, 9, 10, 1, 2};
 uint16_t values[9];
+uint8_t sensorCount = 3;
 bool running = false;
 uint32_t targetHz = 500, periodUs = 2000;
 uint32_t sequence = 0, tick = 0, missedTicks = 0, shortWrites = 0;
@@ -12,13 +13,15 @@ char command[20];
 uint8_t commandLength = 0;
 
 void readFrame() {
-  for (uint8_t i = 0; i < 9; ++i) values[i] = analogRead(PINS[i]);
+  for (uint8_t i = 0; i < 9; ++i)
+    values[i] = i < sensorCount * 3 ? analogRead(PINS[i]) : 0;
 }
 
 void startRun(uint32_t hz) {
   targetHz = hz;
   periodUs = hz ? 1000000UL / hz : 0;
   sequence = tick = missedTicks = shortWrites = 0;
+  Serial.printf("# sensors=%u\n", sensorCount);
   Serial.println("# seq,tick,device_us,acq_us,missed_ticks,short_writes,target_hz,s1_x,s1_y,s1_z,s2_x,s2_y,s2_z,s3_x,s3_y,s3_z");
   startedUs = esp_timer_get_time();
   nextDueUs = startedUs;
@@ -30,6 +33,9 @@ void handleCommand() {
   if (command[0] == 'g') {
     const long hz = strtol(command + 1, nullptr, 10);
     if (hz >= 0 && hz <= 10000) startRun(static_cast<uint32_t>(hz));
+  } else if (command[0] == 'c' && !running) {
+    const long count = strtol(command + 1, nullptr, 10);
+    if (count >= 1 && count <= 3) sensorCount = static_cast<uint8_t>(count);
   } else if (command[0] == 's') {
     running = false;
     Serial.println("# stopped");
