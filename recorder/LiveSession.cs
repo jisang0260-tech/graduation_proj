@@ -20,7 +20,7 @@ namespace SensorRecorder
         private sealed class Command { public string Path; public bool Stop; }
         private readonly object gate = new object();
         private readonly Queue<Command> commands = new Queue<Command>();
-        private readonly WaveformBuffer history = new WaveformBuffer(32768);
+        private readonly WaveformBuffer history = new WaveformBuffer(65536);
         private readonly CaptureResult received = new CaptureResult();
         private readonly ISerialConnection serial;
         private readonly ICaptureClock clock;

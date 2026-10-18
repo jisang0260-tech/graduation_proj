@@ -10,7 +10,7 @@ namespace SensorRecorder
         private static readonly Color[] Colors = { Color.FromArgb(247, 169, 68), Color.FromArgb(89, 174, 255), Color.FromArgb(71, 212, 167) };
         private SensorFrame[] frames = new SensorFrame[0];
         public int SensorIndex;
-        public int WindowSeconds = 10;
+        public int WindowSeconds = 5;
         public bool AutoRange = true, Demo;
 
         public WaveformPanel()
