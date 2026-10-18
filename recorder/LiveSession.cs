@@ -1,0 +1,212 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Threading;
+
+namespace SensorRecorder
+{
+    public sealed class LiveSnapshot
+    {
+        public bool Running, Connected, Recording, Pending, Demo;
+        public long ReceivedRows, InvalidRows, MissingFrames, RecordedRows;
+        public double? ReceivedHz;
+        public string Message, Error, LastSavedPath, RecoveryPath;
+        public CaptureResult LastRecording;
+        public SensorFrame[] Frames;
+    }
+
+    public sealed class LiveSession : IDisposable
+    {
+        private sealed class Command { public string Path; public bool Stop; }
+        private readonly object gate = new object();
+        private readonly Queue<Command> commands = new Queue<Command>();
+        private readonly WaveformBuffer history = new WaveformBuffer(32768);
+        private readonly CaptureResult received = new CaptureResult();
+        private readonly ISerialConnection serial;
+        private readonly ICaptureClock clock;
+        private readonly int rate;
+        private readonly bool demo;
+        private Thread thread;
+        private volatile bool stopping;
+        private bool running, connected, recording, pending;
+        private long recordedRows, invalidRows;
+        private string message = "연결 준비 중", error, lastSavedPath, recoveryPath;
+        private CaptureResult lastRecording;
+        private RecordingFile file;
+
+        public LiveSession(int rate, bool demo, ISerialConnection serial, ICaptureClock clock)
+        {
+            if (rate < 0 || rate > 10000) throw new ArgumentOutOfRangeException("rate");
+            this.rate = rate; this.demo = demo; this.serial = serial; this.clock = clock;
+        }
+
+        public void Start()
+        {
+            lock (gate)
+            {
+                if (thread != null) throw new InvalidOperationException("이미 시작한 연결입니다.");
+                running = true;
+                thread = new Thread(ReadLoop) { IsBackground = true, Name = "GY61 sensor stream" };
+                thread.Start();
+            }
+        }
+
+        public void StartRecording(string path)
+        {
+            lock (gate)
+            {
+                if (!connected || recording || pending || stopping) throw new InvalidOperationException("파형 수신 후 Record를 눌러 주세요.");
+                pending = true;
+                commands.Enqueue(new Command { Path = path });
+                message = "기록을 시작합니다.";
+            }
+        }
+
+        public void StopRecording()
+        {
+            lock (gate)
+            {
+                if ((!recording && !pending) || stopping) return;
+                commands.Enqueue(new Command { Stop = true });
+                message = "기록을 마무리하고 CSV를 저장합니다.";
+            }
+        }
+
+        public void Disconnect() { stopping = true; }
+
+        public LiveSnapshot Snapshot(bool includeFrames)
+        {
+            lock (gate)
+                return new LiveSnapshot { Running = running, Connected = connected, Recording = recording,
+                    Pending = pending, Demo = demo, ReceivedRows = received.Rows, MissingFrames = received.ReceiveGaps,
+                    InvalidRows = invalidRows, RecordedRows = recordedRows, ReceivedHz = received.ReceivedHz,
+                    Message = message, Error = error, LastSavedPath = lastSavedPath, LastRecording = lastRecording,
+                    RecoveryPath = recoveryPath, Frames = includeFrames ? history.Snapshot() : null };
+        }
+
+        private void ProcessCommands()
+        {
+            while (!stopping)
+            {
+                Command command;
+                lock (gate) { if (commands.Count == 0) return; command = commands.Dequeue(); }
+                try
+                {
+                    if (command.Stop) FinishRecording();
+                    else
+                    {
+                        file = new RecordingFile(command.Path, rate, demo, clock.Microseconds);
+                        lock (gate)
+                        {
+                            recording = true; pending = false; recordedRows = 0; error = null; recoveryPath = null;
+                            message = "기록 중 · 기록 종료를 누르면 CSV 저장을 완료합니다.";
+                        }
+                    }
+                }
+                catch (Exception failure)
+                {
+                    lock (gate) { error = failure.Message; pending = false; message = "CSV 기록을 시작하지 못했습니다."; }
+                }
+            }
+        }
+
+        private void FinishRecording()
+        {
+            if (file == null) return;
+            RecordingFile closing = file;
+            file = null;
+            try
+            {
+                CaptureResult result = closing.Complete();
+                lock (gate)
+                {
+                    lastRecording = result; lastSavedPath = result.OutputPath; recoveryPath = null;
+                    message = "저장 완료 · 파형 미리보기를 계속합니다.";
+                }
+            }
+            catch (Exception failure)
+            {
+                lock (gate)
+                {
+                    recoveryPath = closing.RecoveryPath;
+                    error = "CSV 저장 마무리에 실패했습니다. 임시 기록을 보존했습니다: " + recoveryPath + "\n" + failure.Message;
+                    message = "저장 오류 · 임시 기록 경로를 확인해 주세요.";
+                }
+            }
+            finally
+            {
+                try { closing.Dispose(); } catch { }
+                lock (gate) { recording = false; pending = false; }
+            }
+        }
+
+        private void ReadLoop()
+        {
+            bool opened = false;
+            try
+            {
+                serial.Open(); opened = true;
+                if (!clock.Delay(1200, () => stopping)) return;
+                serial.WriteLine("s");
+                if (!clock.Delay(150, () => stopping)) return;
+                serial.DiscardInput();
+                serial.WriteLine("g" + rate);
+                long lastValidUs = clock.Microseconds, lastFlushUs = lastValidUs;
+                while (!stopping)
+                {
+                    ProcessCommands();
+                    if (clock.Microseconds - lastValidUs >= 8000000L)
+                        throw new IOException("8초 동안 센서 신호가 없습니다. USB와 보드 펌웨어를 확인해 주세요.");
+                    string line;
+                    try { line = serial.ReadLine(); }
+                    catch (TimeoutException) { continue; }
+                    if (String.IsNullOrWhiteSpace(line) || line.StartsWith("#", StringComparison.Ordinal)) continue;
+                    SensorFrame frame;
+                    if (!SensorFrame.TryParse(line, out frame))
+                    {
+                        lock (gate) invalidRows++;
+                        if (file != null) file.Result.InvalidRows++;
+                        continue;
+                    }
+                    if (frame.Rate != (ulong)rate) throw new IOException("센서의 목표 속도가 설정과 다릅니다. 다시 연결해 주세요.");
+                    lastValidUs = clock.Microseconds;
+                    lock (gate)
+                    {
+                        received.Add(frame); history.Add(frame);
+                        if (!connected) { connected = true; message = "파형 미리보기 중 · Record를 누르면 저장을 시작합니다."; }
+                    }
+                    if (file != null)
+                    {
+                        file.Add(frame, lastValidUs);
+                        lock (gate) recordedRows = file.Result.Rows;
+                    }
+                    if (lastValidUs - lastFlushUs >= 250000L)
+                    {
+                        if (file != null) file.Flush();
+                        lastFlushUs = lastValidUs;
+                    }
+                }
+            }
+            catch (Exception failure) { lock (gate) { error = failure.Message; message = "연결이 종료되었습니다."; } }
+            finally
+            {
+                FinishRecording();
+                if (opened) { try { serial.WriteLine("s"); } catch { } }
+                try { serial.Dispose(); } catch { }
+                lock (gate)
+                {
+                    running = false; connected = false; pending = false; commands.Clear();
+                    message = error != null ? "연결 종료 · 오류 내용을 확인해 주세요." : "연결 종료 · 저장된 CSV를 확인할 수 있습니다.";
+                }
+            }
+        }
+
+        public void Dispose()
+        {
+            Disconnect();
+            Thread current;
+            lock (gate) current = thread;
+            if (current != null && current != Thread.CurrentThread) current.Join(2500);
+        }
+    }
+}
