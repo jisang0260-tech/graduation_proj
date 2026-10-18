@@ -143,7 +143,7 @@ public static class RecorderTests
     {
         string directory = Path.Combine(Path.GetTempPath(), "gy61-tests-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
-        try { SuccessAndLoss(directory); Cancel(directory); Errors(directory); PreserveExisting(directory); MaxMode(directory); LiveSessionTests.Run(directory); return 0; }
+        try { SuccessAndLoss(directory); Cancel(directory); Errors(directory); PreserveExisting(directory); MaxMode(directory); LiveSessionTests.Run(directory); BoardGroupTests.Run(directory); return 0; }
         catch (Exception error) { Console.Error.WriteLine(error); return 1; }
         finally
         {

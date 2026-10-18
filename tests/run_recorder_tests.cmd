@@ -9,7 +9,7 @@ if not exist "%RECORDER_CSC%" (
   exit /b 1
 )
 set "RECORDER_TEST_EXE=%TEMP%\Gy61RecorderTests-%RANDOM%-%RANDOM%.exe"
-"%RECORDER_CSC%" /nologo /codepage:65001 /target:exe /out:"%RECORDER_TEST_EXE%" /reference:System.dll recorder\CaptureModels.cs recorder\CaptureEngine.cs recorder\RecordingFile.cs recorder\WaveformBuffer.cs recorder\LiveSession.cs tests\RecorderTests.cs tests\LiveSessionTests.cs
+"%RECORDER_CSC%" /nologo /codepage:65001 /target:exe /out:"%RECORDER_TEST_EXE%" /reference:System.dll recorder\CaptureModels.cs recorder\CaptureEngine.cs recorder\RecordingFile.cs recorder\WaveformBuffer.cs recorder\LiveSession.cs recorder\BoardGroup.cs tests\RecorderTests.cs tests\LiveSessionTests.cs tests\BoardGroupTests.cs
 if errorlevel 1 (
   popd
   exit /b 1

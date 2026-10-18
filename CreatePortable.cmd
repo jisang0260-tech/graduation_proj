@@ -17,7 +17,7 @@ if errorlevel 1 (
   popd
   exit /b 1
 )
-powershell.exe -NoProfile -Command "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.IO.Compression; Add-Type -AssemblyName System.IO.Compression.FileSystem; $stream=[System.IO.File]::Open('dist\SensorWave-Windows.zip',[System.IO.FileMode]::Create); $zip=[System.IO.Compression.ZipArchive]::new($stream,[System.IO.Compression.ZipArchiveMode]::Create,$false); try { [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,'dist\SensorCsvRecorder.exe','SensorCsvRecorder.exe') | Out-Null; [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,'dist\README.txt','README.txt') | Out-Null } finally { $zip.Dispose(); $stream.Dispose() }"
+powershell.exe -NoProfile -Command "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.IO.Compression; Add-Type -AssemblyName System.IO.Compression.FileSystem; $stream=[System.IO.File]::Open('dist\SensorWave-Windows.zip',[System.IO.FileMode]::Create); $zip=[System.IO.Compression.ZipArchive]::new($stream,[System.IO.Compression.ZipArchiveMode]::Create,$false); try { [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,'dist\SensorCsvRecorder.exe','SensorCsvRecorder.exe') | Out-Null; [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,'dist\README.txt','README.txt') | Out-Null; [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,'docs\wiring.md','WIRING.md') | Out-Null; [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,'firmware\GY61CsvTest\GY61CsvTest.ino','firmware/GY61CsvTest/GY61CsvTest.ino') | Out-Null } finally { $zip.Dispose(); $stream.Dispose() }"
 if errorlevel 1 (
   popd
   exit /b 1
