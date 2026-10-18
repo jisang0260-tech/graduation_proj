@@ -1,5 +1,6 @@
 # Measurement data and analysis output stay on the measuring PC.
 *.csv
+*.csv.partial
 sampling_results.json
 invalid_rows.json
 captures/
@@ -9,4 +10,5 @@ __pycache__/
 *.py[cod]
 .venv/
 bin/
+dist/
 *.pdb

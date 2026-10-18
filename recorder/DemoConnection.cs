@@ -1,0 +1,47 @@
+using System;
+using System.Diagnostics;
+using System.Globalization;
+using System.Threading;
+
+namespace SensorRecorder
+{
+    public sealed class DemoConnection : ISerialConnection
+    {
+        private readonly Stopwatch timer = new Stopwatch();
+        private int rate = 1000;
+        private ulong sequence;
+        private bool running;
+        public void Open() { }
+        public void DiscardInput() { }
+        public void Dispose() { running = false; }
+        public void WriteLine(string command)
+        {
+            if (command == "s") { running = false; return; }
+            if (command.StartsWith("g", StringComparison.Ordinal))
+            {
+                rate = Int32.Parse(command.Substring(1), CultureInfo.InvariantCulture);
+                sequence = 0;
+                timer.Restart();
+                running = true;
+            }
+        }
+        public string ReadLine()
+        {
+            if (!running) throw new TimeoutException();
+            int period = rate == 0 ? 500 : 1000000 / rate;
+            double dueUs = sequence * (double)period;
+            while (timer.Elapsed.TotalMilliseconds * 1000 < dueUs) Thread.Sleep(1);
+            ulong deviceUs = sequence * (ulong)period + 6;
+            string line = sequence + "," + sequence + "," + deviceUs + ",100,0,0," + rate;
+            double t = deviceUs / 1000000.0;
+            for (int sensor = 0; sensor < 3; sensor++)
+                for (int axis = 0; axis < 3; axis++)
+                {
+                    double value = 1900 + axis * 120 + 350 * Math.Sin(t * (2.0 + axis * 0.6) + axis + sensor * 0.15);
+                    line += "," + ((int)value).ToString(CultureInfo.InvariantCulture);
+                }
+            sequence++;
+            return line;
+        }
+    }
+}
