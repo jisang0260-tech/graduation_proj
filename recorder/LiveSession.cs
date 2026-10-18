@@ -17,7 +17,7 @@ namespace SensorRecorder
 
     public sealed class LiveSession : IDisposable
     {
-        private sealed class Command { public string Path; public bool Stop; }
+        private sealed class Command { public string Path; public bool Stop; public long StartedUs; }
         private readonly object gate = new object();
         private readonly Queue<Command> commands = new Queue<Command>();
         private readonly WaveformBuffer history = new WaveformBuffer(65536);
@@ -26,6 +26,7 @@ namespace SensorRecorder
         private readonly ICaptureClock clock;
         private readonly int rate;
         private readonly bool demo;
+        private readonly int sensorCount;
         private Thread thread;
         private volatile bool stopping;
         private bool running, connected, recording, pending;
@@ -35,9 +36,14 @@ namespace SensorRecorder
         private RecordingFile file;
 
         public LiveSession(int rate, bool demo, ISerialConnection serial, ICaptureClock clock)
+            : this(rate, demo, serial, clock, 3) { }
+
+        public LiveSession(int rate, bool demo, ISerialConnection serial, ICaptureClock clock, int sensorCount)
         {
             if (rate < 0 || rate > 10000) throw new ArgumentOutOfRangeException("rate");
+            if (sensorCount < 1 || sensorCount > 3) throw new ArgumentOutOfRangeException("sensorCount");
             this.rate = rate; this.demo = demo; this.serial = serial; this.clock = clock;
+            this.sensorCount = sensorCount;
         }
 
         public void Start()
@@ -52,12 +58,15 @@ namespace SensorRecorder
         }
 
         public void StartRecording(string path)
+        { StartRecording(path, clock.Microseconds); }
+
+        public void StartRecording(string path, long startedUs)
         {
             lock (gate)
             {
                 if (!connected || recording || pending || stopping) throw new InvalidOperationException("파형 수신 후 Record를 눌러 주세요.");
                 pending = true;
-                commands.Enqueue(new Command { Path = path });
+                commands.Enqueue(new Command { Path = path, StartedUs = startedUs });
                 message = "기록을 시작합니다.";
             }
         }
@@ -95,7 +104,7 @@ namespace SensorRecorder
                     if (command.Stop) FinishRecording();
                     else
                     {
-                        file = new RecordingFile(command.Path, rate, demo, clock.Microseconds);
+                        file = new RecordingFile(command.Path, rate, demo, command.StartedUs);
                         lock (gate)
                         {
                             recording = true; pending = false; recordedRows = 0; error = null; recoveryPath = null;
@@ -150,7 +159,10 @@ namespace SensorRecorder
                 serial.WriteLine("s");
                 if (!clock.Delay(150, () => stopping)) return;
                 serial.DiscardInput();
+                // Count 3 retains compatibility with the original single-board firmware.
+                serial.WriteLine("c" + sensorCount);
                 serial.WriteLine("g" + rate);
+                bool configurationConfirmed = sensorCount == 3;
                 long lastValidUs = clock.Microseconds, lastFlushUs = lastValidUs;
                 while (!stopping)
                 {
@@ -160,6 +172,7 @@ namespace SensorRecorder
                     string line;
                     try { line = serial.ReadLine(); }
                     catch (TimeoutException) { continue; }
+                    if (line == "# sensors=" + sensorCount) { configurationConfirmed = true; continue; }
                     if (String.IsNullOrWhiteSpace(line) || line.StartsWith("#", StringComparison.Ordinal)) continue;
                     SensorFrame frame;
                     if (!SensorFrame.TryParse(line, out frame))
@@ -169,6 +182,7 @@ namespace SensorRecorder
                         continue;
                     }
                     if (frame.Rate != (ulong)rate) throw new IOException("센서의 목표 속도가 설정과 다릅니다. 다시 연결해 주세요.");
+                    if (!configurationConfirmed) throw new IOException("2+1 구성을 지원하는 최신 GY61CsvTest 펌웨어를 두 보드에 업로드해 주세요.");
                     lastValidUs = clock.Microseconds;
                     lock (gate)
                     {
