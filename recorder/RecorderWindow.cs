@@ -266,6 +266,8 @@ namespace SensorRecorder
             StartPosition = FormStartPosition.Manual; Location = new Point(-32000, -32000); ShowInTaskbar = false; Show();
             RefreshControls(); connect.PerformClick();
             WaitUntil(() => session != null && session.Snapshot(false).Connected);
+            if (splitMode && (plots[2].SensorIndex != 0 || !plots[2].SensorLabel.Contains("보드 2")))
+                throw new Exception("Third plot must display board two's first local sensor.");
             if (File.Exists(path) || File.Exists(path + ".partial")) throw new Exception("Preview must not create a CSV.");
             record.PerformClick(); WaitUntil(() => session.Snapshot(false).Boards[0].RecordedRows >= 300);
             finish.PerformClick(); WaitUntil(() => !session.Snapshot(false).Recording && File.Exists(firstPath) && File.Exists(secondBoardPath));
@@ -282,7 +284,11 @@ namespace SensorRecorder
             WaitUntil(() => session.Snapshot(false).Boards[0].ReceivedRows > before + 50);
             if (File.ReadAllLines(firstPath).Length != lines.Length) throw new Exception("Stopped recording must not append more rows.");
             output.Text = Path.ChangeExtension(path, ".second.csv"); record.PerformClick();
-            WaitUntil(() => session.Snapshot(false).Recording && session.Snapshot(false).Boards[0].RecordedRows >= 50);
+            WaitUntil(() => {
+                GroupSnapshot state = session.Snapshot(false);
+                foreach (LiveSnapshot board in state.Boards) if (!board.Recording || board.RecordedRows < 50) return false;
+                return true;
+            });
             connect.PerformClick(); WaitUntil(() => !session.Snapshot(false).Running);
             string repeated = splitMode ? BoardGroup.BoardPath(output.Text, 0) : output.Text;
             if (!File.Exists(repeated) || File.Exists(repeated + ".partial")) throw new Exception("Disconnect must finalize recording.");
