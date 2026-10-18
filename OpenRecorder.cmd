@@ -10,7 +10,7 @@ if not exist "%RECORDER_CSC%" (
   exit /b 1
 )
 if not exist "bin" mkdir "bin"
-"%RECORDER_CSC%" /nologo /codepage:65001 /optimize+ /target:winexe /out:bin\SensorCsvRecorder.exe /reference:System.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll recorder\CaptureModels.cs recorder\CaptureEngine.cs recorder\RecordingFile.cs recorder\WaveformBuffer.cs recorder\DemoConnection.cs recorder\LiveSession.cs recorder\WaveformPanel.cs recorder\RecorderWindow.cs
+"%RECORDER_CSC%" /nologo /codepage:65001 /optimize+ /target:winexe /out:bin\SensorCsvRecorder.exe /reference:System.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll recorder\CaptureModels.cs recorder\CaptureEngine.cs recorder\RecordingFile.cs recorder\WaveformBuffer.cs recorder\DemoConnection.cs recorder\LiveSession.cs recorder\BoardGroup.cs recorder\WaveformPanel.cs recorder\RecorderWindow.cs
 if errorlevel 1 (
   echo Recorder build failed. Please keep the recorder window closed and try again.
   pause

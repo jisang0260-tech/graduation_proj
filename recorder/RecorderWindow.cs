@@ -11,13 +11,14 @@ namespace SensorRecorder
     public sealed class RecorderWindow : Form
     {
         private readonly ComboBox ports = new ComboBox(), rates = new ComboBox(), windowSize = new ComboBox();
-        private readonly CheckBox demo = new CheckBox(), autoRange = new CheckBox();
+        private readonly ComboBox ports2 = new ComboBox();
+        private readonly CheckBox demo = new CheckBox(), autoRange = new CheckBox(), split = new CheckBox();
         private readonly TextBox output = new TextBox();
         private readonly Button refresh = new Button(), connect = new Button(), record = new Button(), finish = new Button(), browse = new Button(), folder = new Button();
         private readonly Label banner = new Label(), stats = new Label(), saved = new Label();
         private readonly WaveformPanel[] plots = new WaveformPanel[3];
         private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
-        private LiveSession session;
+        private BoardGroup session;
         private string lastSavedPath, shownError;
         private bool closing, disconnecting, stopPending, selfTest, automaticName = true;
 
@@ -32,16 +33,21 @@ namespace SensorRecorder
             AutoScaleMode = AutoScaleMode.Dpi;
             Label title = LabelAt("Sensor Wave", 20, 18, 600, 36);
             title.Font = new Font(Font.FontFamily, 20F, FontStyle.Bold);
-            LabelAt("센서 3개의 XYZ 파형을 확인하고, 원하는 구간을 CSV로 기록하세요.", 22, 60, 1080, 28);
-            LabelAt("포트", 22, 108, 60, 28);
-            ports.SetBounds(80, 102, 150, 32); ports.DropDownStyle = ComboBoxStyle.DropDownList; Controls.Add(ports);
-            ButtonAt(refresh, "새로고침", 242, 100, 110, 36);
+            split.SetBounds(22, 59, 340, 28); split.Text = "보드 2대: 센서 2개 + 1개"; split.Checked = true;
+            split.CheckedChanged += delegate { RefreshControls(); }; Controls.Add(split);
+            LabelAt("해제하면 기존 보드 1대 · 센서 3개 구성", 380, 62, 700, 28);
+            LabelAt("보드 1", 22, 108, 65, 28);
+            ports.SetBounds(90, 102, 100, 32); ports.DropDownStyle = ComboBoxStyle.DropDownList; Controls.Add(ports);
+            LabelAt("보드 2", 205, 108, 65, 28);
+            ports2.SetBounds(275, 102, 100, 32); ports2.DropDownStyle = ComboBoxStyle.DropDownList; Controls.Add(ports2);
+            ports.SelectedIndexChanged += delegate { RefreshControls(); }; ports2.SelectedIndexChanged += delegate { RefreshControls(); };
+            ButtonAt(refresh, "새로고침", 385, 100, 100, 36);
             refresh.Click += delegate { RefreshPorts(); };
-            ButtonAt(connect, "연결", 364, 100, 125, 36); connect.Click += ToggleConnection;
-            LabelAt("목표 속도", 512, 108, 90, 28);
-            rates.SetBounds(610, 102, 185, 32); rates.DropDownStyle = ComboBoxStyle.DropDownList;
+            ButtonAt(connect, "연결", 495, 100, 120, 36); connect.Click += ToggleConnection;
+            LabelAt("보드별 목표", 630, 108, 100, 28);
+            rates.SetBounds(735, 102, 100, 32); rates.DropDownStyle = ComboBoxStyle.DropDownList;
             rates.Items.AddRange(new object[] { "500 Hz", "1000 Hz", "최대 속도" }); rates.SelectedIndex = 1; Controls.Add(rates);
-            demo.SetBounds(830, 104, 270, 30); demo.Text = "데모 모드 (가상 센서)";
+            demo.SetBounds(855, 104, 270, 30); demo.Text = "데모 모드 (가상 센서)";
             demo.CheckedChanged += delegate
             {
                 if (automaticName && !String.IsNullOrEmpty(output.Text)) output.Text = NewOutput(Path.GetDirectoryName(output.Text));
@@ -76,7 +82,7 @@ namespace SensorRecorder
             stats.SetBounds(22, 742, 1098, 36); stats.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right; Controls.Add(stats);
             saved.SetBounds(22, 780, 1098, 28); saved.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             saved.AutoEllipsis = true; saved.Text = "저장된 CSV가 없습니다."; Controls.Add(saved);
-            Label hint = LabelAt("X · Y · Z는 보정 전 ADC 원시값입니다. Record 구간의 수신 데이터를 CSV에 기록합니다.", 22, 817, 1098, 25);
+            Label hint = LabelAt("2+1 구성: 보드별 CSV 2개 저장 · PC 수신 시간 공통 · 보드 간 측정 시각은 동기화되지 않습니다.", 22, 817, 1098, 25);
             hint.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right; hint.ForeColor = Color.FromArgb(91, 106, 124);
             timer.Interval = 50; timer.Tick += delegate { RefreshControls(); }; timer.Start();
             FormClosing += delegate(object sender, FormClosingEventArgs e)
@@ -106,11 +112,15 @@ namespace SensorRecorder
         }
         private void RefreshPorts()
         {
-            string previous = ports.SelectedItem as string; ports.Items.Clear();
-            string[] names = SerialPort.GetPortNames(); Array.Sort(names, StringComparer.OrdinalIgnoreCase); ports.Items.AddRange(names);
+            string previous = ports.SelectedItem as string, previous2 = ports2.SelectedItem as string;
+            ports.Items.Clear(); ports2.Items.Clear();
+            string[] names = SerialPort.GetPortNames(); Array.Sort(names, StringComparer.OrdinalIgnoreCase);
+            ports.Items.AddRange(names); ports2.Items.AddRange(names);
             if (previous != null && ports.Items.Contains(previous)) ports.SelectedItem = previous;
             else if (ports.Items.Contains("COM7")) ports.SelectedItem = "COM7";
             else if (ports.Items.Count > 0) ports.SelectedIndex = 0;
+            if (previous2 != null && ports2.Items.Contains(previous2) && previous2 != ports.SelectedItem as string) ports2.SelectedItem = previous2;
+            else foreach (string name in names) if (name != ports.SelectedItem as string) { ports2.SelectedItem = name; break; }
             RefreshControls();
         }
         private void ToggleConnection(object sender, EventArgs e)
@@ -120,16 +130,24 @@ namespace SensorRecorder
                 disconnecting = true; session.Disconnect(); RefreshControls(); return;
             }
             if (session != null) session.Dispose();
-            ISerialConnection source = demo.Checked ? (ISerialConnection)new DemoConnection() : new SerialConnection((string)ports.SelectedItem);
-            session = new LiveSession(SelectedRate, demo.Checked, source, new CaptureClock());
-            shownError = null; disconnecting = false; stopPending = false;
-            session.Start(); RefreshControls();
+            try
+            {
+                ISerialConnection source = demo.Checked ? (ISerialConnection)new DemoConnection() : new SerialConnection((string)ports.SelectedItem);
+                ISerialConnection source2 = !split.Checked ? null : demo.Checked ? (ISerialConnection)new DemoConnection() : new SerialConnection((string)ports2.SelectedItem);
+                session = new BoardGroup(SelectedRate, demo.Checked, split.Checked, (string)ports.SelectedItem, (string)ports2.SelectedItem, source, source2, new CaptureClock());
+                lastSavedPath = null; saved.Text = "저장된 CSV가 없습니다.";
+                shownError = null; disconnecting = false; stopPending = false;
+                session.Start(); RefreshControls();
+            }
+            catch (Exception error) { ShowError(error.Message); }
         }
         private void BeginRecording(object sender, EventArgs e)
         {
             try
             {
-                if (automaticName || lastSavedPath == output.Text) output.Text = NewOutput(Path.GetDirectoryName(output.Text));
+                if (automaticName || lastSavedPath == output.Text || (split.Checked && lastSavedPath != null &&
+                    (lastSavedPath == BoardGroup.BoardPath(output.Text, 0) || lastSavedPath == BoardGroup.BoardPath(output.Text, 1))))
+                    output.Text = NewOutput(Path.GetDirectoryName(output.Text));
                 session.StartRecording(output.Text); stopPending = false; RefreshControls();
             }
             catch (Exception error) { ShowError(error.Message); }
@@ -154,33 +172,49 @@ namespace SensorRecorder
         }
         private void RefreshControls()
         {
-            LiveSnapshot s = session == null ? null : session.Snapshot(true);
-            bool running = s != null && s.Running, recording = s != null && (s.Recording || s.Pending);
-            ports.Enabled = refresh.Enabled = rates.Enabled = demo.Enabled = !running;
-            connect.Enabled = !disconnecting && (running || demo.Checked || ports.Items.Count > 0);
+            GroupSnapshot group = session == null ? null : session.Snapshot(true);
+            LiveSnapshot s = group == null ? null : group.Boards[0];
+            bool running = group != null && group.Running, recording = group != null && group.Recording;
+            ports.Enabled = refresh.Enabled = rates.Enabled = demo.Enabled = split.Enabled = !running;
+            ports2.Enabled = !running && split.Checked;
+            bool validPorts = ports.SelectedItem != null && (!split.Checked || (ports2.SelectedItem != null && (string)ports.SelectedItem != (string)ports2.SelectedItem));
+            connect.Enabled = !disconnecting && (running || demo.Checked || validPorts);
             connect.Text = running ? "연결 해제" : demo.Checked ? "데모 연결" : "연결";
-            record.Enabled = running && s.Connected && !recording && !disconnecting;
+            record.Enabled = running && group.Connected && group.Error == null && !recording && !disconnecting;
             finish.Enabled = running && recording && !stopPending && !disconnecting;
             browse.Enabled = !recording && !disconnecting;
             string source = s != null ? (s.Demo ? "DEMO · 가상 센서" : "실제 센서") : (demo.Checked ? "DEMO · 가상 센서" : "실제 센서");
             banner.ForeColor = (s != null ? s.Demo : demo.Checked) ? Color.FromArgb(159, 99, 0) : Color.FromArgb(34, 74, 116);
-            banner.Text = source + "  |  " + (s == null ? "포트를 선택하고 연결하면 파형이 표시됩니다." : s.Message);
+            banner.Text = source + (split.Checked ? " · 보드 2대 / 2+1 센서" : " · 보드 1대 / 3센서") + "  |  " +
+                (s == null ? "서로 다른 COM 포트를 선택하고 연결하세요." : group.Error != null ? group.Error : recording ? "● 기록 중 · 종료하면 보드별 CSV 저장을 마칩니다." : group.Connected ? "파형 미리보기 중 · Record로 기록 시작" : s.Message);
             if (s != null)
             {
-                string hz = s.ReceivedHz.HasValue ? s.ReceivedHz.Value.ToString("F2") + " Hz" : "계산 중";
-                stats.Text = String.Format("연결 수신 {0:N0}행 · 평균 {1} · 수신 누락 {2:N0} · 잘못된 행 {3:N0}     |     {4} {5:N0}행",
-                    s.ReceivedRows, hz, s.MissingFrames, s.InvalidRows, recording ? "● 기록 중" : "마지막 기록", s.RecordedRows);
-                if (!String.IsNullOrEmpty(s.LastSavedPath)) { lastSavedPath = s.LastSavedPath; saved.Text = "CSV 저장 완료: " + lastSavedPath; }
-                if (!String.IsNullOrEmpty(s.RecoveryPath)) saved.Text = "복구용 임시 기록: " + s.RecoveryPath;
-                if (!String.IsNullOrEmpty(s.Error) && s.Error != shownError)
+                stats.Text = ""; string savedText = "";
+                for (int b = 0; b < group.Boards.Length; b++)
                 {
-                    shownError = s.Error; ShowError(s.Error + "\n\nArduino 시리얼 모니터·플로터를 닫고 USB 연결을 확인해 주세요.");
+                    LiveSnapshot board = group.Boards[b];
+                    string hz = board.ReceivedHz.HasValue ? board.ReceivedHz.Value.ToString("F2") + " Hz" : "계산 중";
+                    stats.Text += (b == 0 ? "" : "     |     ") + String.Format("보드 {0}: {1} · 수신 {2:N0} · 누락 {3:N0} · 오류행 {4:N0} · 기록 {5:N0}", b + 1, hz, board.ReceivedRows, board.MissingFrames, board.InvalidRows, board.RecordedRows);
+                    if (!String.IsNullOrEmpty(board.LastSavedPath))
+                    {
+                        lastSavedPath = board.LastSavedPath;
+                        savedText += (savedText.Length == 0 ? "CSV 저장: " : "  +  ") + Path.GetFileName(board.LastSavedPath);
+                    }
+                    if (!String.IsNullOrEmpty(board.RecoveryPath)) savedText += "  복구 파일: " + board.RecoveryPath;
+                }
+                if (savedText.Length > 0) saved.Text = savedText;
+                if (!String.IsNullOrEmpty(group.Error) && group.Error != shownError)
+                {
+                    shownError = group.Error; ShowError(group.Error + "\n\n두 USB와 최신 펌웨어를 확인하고 시리얼 모니터·플로터를 닫아 주세요.");
                 }
                 int[] windows = { 2, 5, 10, 20 };
-                foreach (WaveformPanel plot in plots)
+                for (int i = 0; i < plots.Length; i++)
                 {
+                    WaveformPanel plot = plots[i]; int boardIndex = group.Boards.Length == 2 && i == 2 ? 1 : 0;
+                    plot.SensorIndex = boardIndex == 1 ? 0 : i;
+                    plot.SensorLabel = "센서 " + (i + 1) + " · 보드 " + (boardIndex + 1);
                     plot.Demo = s.Demo; plot.AutoRange = autoRange.Checked;
-                    plot.WindowSeconds = windows[windowSize.SelectedIndex]; plot.SetFrames(s.Frames);
+                    plot.WindowSeconds = windows[windowSize.SelectedIndex]; plot.SetFrames(group.Boards[boardIndex].Frames);
                 }
             }
             folder.Enabled = lastSavedPath != null && File.Exists(lastSavedPath);
@@ -205,7 +239,11 @@ namespace SensorRecorder
                 for (int a = 0; a < 9; a++) line += "," + (int)(1900 + (a % 3) * 120 + 350 * Math.Sin(i / 1000.0 * (2 + a % 3 * 0.6) + a));
                 SensorFrame.TryParse(line, out frames[i]);
             }
-            foreach (WaveformPanel plot in plots) { plot.Demo = true; plot.SetFrames(frames); }
+            for (int i = 0; i < plots.Length; i++)
+            {
+                plots[i].SensorLabel = "센서 " + (i + 1) + " · 보드 " + (i == 2 ? 2 : 1);
+                plots[i].Demo = true; plots[i].SetFrames(frames);
+            }
             banner.Text = "DEMO · 가상 센서  |  화면 예시이며 실제 센서 측정이 아닙니다.";
             banner.ForeColor = Color.FromArgb(159, 99, 0); RenderImage(path); Hide();
         }
@@ -219,25 +257,36 @@ namespace SensorRecorder
             }
             RefreshControls();
         }
-        public void RunSmokeTest(string path)
+        public void RunSmokeTest(string path, bool splitMode)
         {
             selfTest = true; demo.Checked = true; automaticName = false; output.Text = Path.GetFullPath(path);
+            split.Checked = splitMode;
+            string firstPath = splitMode ? BoardGroup.BoardPath(path, 0) : path;
+            string secondBoardPath = splitMode ? BoardGroup.BoardPath(path, 1) : path;
             StartPosition = FormStartPosition.Manual; Location = new Point(-32000, -32000); ShowInTaskbar = false; Show();
             RefreshControls(); connect.PerformClick();
             WaitUntil(() => session != null && session.Snapshot(false).Connected);
             if (File.Exists(path) || File.Exists(path + ".partial")) throw new Exception("Preview must not create a CSV.");
-            record.PerformClick(); WaitUntil(() => session.Snapshot(false).RecordedRows >= 300);
-            finish.PerformClick(); WaitUntil(() => File.Exists(path));
-            string[] lines = File.ReadAllLines(path);
+            record.PerformClick(); WaitUntil(() => session.Snapshot(false).Boards[0].RecordedRows >= 300);
+            finish.PerformClick(); WaitUntil(() => !session.Snapshot(false).Recording && File.Exists(firstPath) && File.Exists(secondBoardPath));
+            string[] lines = File.ReadAllLines(firstPath);
             if (lines.Length < 301 || lines[0] != CaptureEngine.Header || lines[1].Split(',').Length != 18 || !lines[1].StartsWith("demo_"))
                 throw new Exception("Manual recording CSV failed.");
-            long before = session.Snapshot(false).ReceivedRows;
-            WaitUntil(() => session.Snapshot(false).ReceivedRows > before + 50);
-            if (File.ReadAllLines(path).Length != lines.Length) throw new Exception("Stopped recording must not append more rows.");
+            if (splitMode)
+            {
+                string[] b2 = File.ReadAllLines(secondBoardPath);
+                if (b2.Length < 100 || b2[1].Split(',')[12] != "0" || lines[1].Split(',')[15] != "0")
+                    throw new Exception("Split-board CSV must contain only active sensor slots.");
+            }
+            long before = session.Snapshot(false).Boards[0].ReceivedRows;
+            WaitUntil(() => session.Snapshot(false).Boards[0].ReceivedRows > before + 50);
+            if (File.ReadAllLines(firstPath).Length != lines.Length) throw new Exception("Stopped recording must not append more rows.");
             output.Text = Path.ChangeExtension(path, ".second.csv"); record.PerformClick();
-            WaitUntil(() => session.Snapshot(false).Recording && session.Snapshot(false).RecordedRows >= 50);
+            WaitUntil(() => session.Snapshot(false).Recording && session.Snapshot(false).Boards[0].RecordedRows >= 50);
             connect.PerformClick(); WaitUntil(() => !session.Snapshot(false).Running);
-            if (!File.Exists(output.Text) || File.Exists(output.Text + ".partial")) throw new Exception("Disconnect must finalize recording.");
+            string repeated = splitMode ? BoardGroup.BoardPath(output.Text, 0) : output.Text;
+            if (!File.Exists(repeated) || File.Exists(repeated + ".partial")) throw new Exception("Disconnect must finalize recording.");
+            if (splitMode && !File.Exists(BoardGroup.BoardPath(output.Text, 1))) throw new Exception("Finalize both boards.");
             Close();
         }
         [STAThread]
@@ -249,14 +298,14 @@ namespace SensorRecorder
                 using (RecorderWindow window = new RecorderWindow())
                 {
                     if (args.Length == 2 && args[0] == "--preview") window.SavePreview(args[1]);
-                    else if (args.Length == 2 && args[0] == "--self-test") window.RunSmokeTest(args[1]);
+                    else if (args.Length == 2 && (args[0] == "--self-test" || args[0] == "--self-test-single")) window.RunSmokeTest(args[1], args[0] == "--self-test");
                     else Application.Run(window);
                 }
                 return 0;
             }
             catch (Exception error)
             {
-                if (args.Length == 2 && args[0] == "--self-test") File.WriteAllText(args[1] + ".error.txt", error.ToString());
+                if (args.Length == 2 && args[0].StartsWith("--self-test")) File.WriteAllText(args[1] + ".error.txt", error.ToString());
                 else MessageBox.Show(error.Message, "센서 프로그램 오류");
                 return 1;
             }

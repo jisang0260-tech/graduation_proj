@@ -10,6 +10,7 @@ namespace SensorRecorder
         private static readonly Color[] Colors = { Color.FromArgb(247, 169, 68), Color.FromArgb(89, 174, 255), Color.FromArgb(71, 212, 167) };
         private SensorFrame[] frames = new SensorFrame[0];
         public int SensorIndex;
+        public string SensorLabel;
         public int WindowSeconds = 5;
         public bool AutoRange = true, Demo;
 
@@ -32,13 +33,13 @@ namespace SensorRecorder
             Rectangle plot = new Rectangle(62, 32, Math.Max(1, Width - 84), Math.Max(1, Height - 58));
             using (Brush text = new SolidBrush(ForeColor))
             {
-                g.DrawString("센서 " + (SensorIndex + 1) + (Demo ? " · DEMO" : ""), Font, text, 12, 8);
+                g.DrawString((SensorLabel ?? "센서 " + (SensorIndex + 1)) + (Demo ? " · DEMO" : ""), Font, text, 12, 8);
                 string[] axes = { "X", "Y", "Z" };
                 for (int axis = 0; axis < 3; axis++)
                 {
                     string value = frames.Length == 0 ? "—" : frames[frames.Length - 1].Axes[SensorIndex * 3 + axis].ToString();
                     using (Brush color = new SolidBrush(Colors[axis]))
-                        g.DrawString(axes[axis] + " " + value, Font, color, 160 + axis * 110, 8);
+                        g.DrawString(axes[axis] + " " + value, Font, color, 310 + axis * 110, 8);
                 }
 
                 double latest = frames.Length == 0 ? 0 : frames[frames.Length - 1].DeviceUs / 1000000.0;
