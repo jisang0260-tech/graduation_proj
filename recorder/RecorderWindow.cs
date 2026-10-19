@@ -46,7 +46,7 @@ namespace SensorRecorder
             ButtonAt(connect, "연결", 495, 100, 120, 36); connect.Click += ToggleConnection;
             LabelAt("보드별 목표", 630, 108, 100, 28);
             rates.SetBounds(735, 102, 100, 32); rates.DropDownStyle = ComboBoxStyle.DropDownList;
-            rates.Items.AddRange(new object[] { "500 Hz", "1000 Hz", "최대 속도" }); rates.SelectedIndex = 1; Controls.Add(rates);
+            rates.Items.AddRange(new object[] { "500 Hz", "1000 Hz", "2000 Hz", "최대 속도" }); rates.SelectedIndex = 1; Controls.Add(rates);
             demo.SetBounds(855, 104, 270, 30); demo.Text = "데모 모드 (가상 센서)";
             demo.CheckedChanged += delegate
             {
@@ -104,7 +104,7 @@ namespace SensorRecorder
         {
             button.Text = text; button.SetBounds(x, y, width, height); Controls.Add(button);
         }
-        private int SelectedRate { get { return rates.SelectedIndex == 0 ? 500 : rates.SelectedIndex == 1 ? 1000 : 0; } }
+        private int SelectedRate { get { return rates.SelectedIndex == 0 ? 500 : rates.SelectedIndex == 1 ? 1000 : rates.SelectedIndex == 2 ? 2000 : 0; } }
         private string NewOutput(string directory)
         {
             return Path.Combine(directory, DateTime.Now.ToString("yyyyMMdd_HHmmss_fff") + ".csv");
