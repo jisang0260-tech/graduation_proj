@@ -180,12 +180,12 @@ namespace SensorRecorder
             connect.Enabled = !disconnecting && (running || demo.Checked || validPorts);
             connect.Text = running ? "연결 해제" : demo.Checked ? "데모 연결" : "연결";
             record.Enabled = running && group.Connected && group.Error == null && !recording && !disconnecting;
-            finish.Enabled = running && recording && !stopPending && !disconnecting;
+            finish.Enabled = running && recording && !group.Finalizing && !stopPending && !disconnecting;
             browse.Enabled = !recording && !disconnecting;
             string source = s != null ? (s.Demo ? "DEMO · 가상 센서" : "실제 센서") : (demo.Checked ? "DEMO · 가상 센서" : "실제 센서");
             banner.ForeColor = (s != null ? s.Demo : demo.Checked) ? Color.FromArgb(159, 99, 0) : Color.FromArgb(34, 74, 116);
             banner.Text = source + (split.Checked ? " · 보드 2대 / 2+1 센서" : " · 보드 1대 / 3센서") + "  |  " +
-                (s == null ? "서로 다른 COM 포트를 선택하고 연결하세요." : group.Error != null ? group.Error : recording ? "● 기록 중 · 종료하면 보드별 CSV 저장을 마칩니다." : group.Connected ? "파형 미리보기 중 · Record로 기록 시작" : s.Message);
+                (s == null ? "서로 다른 COM 포트를 선택하고 연결하세요." : group.Error != null ? group.Error : group.Finalizing ? "DFT321 계산 중 · CSV 저장을 마칠 때까지 기다려 주세요." : recording ? "● 기록 중 · 종료하면 보드별 CSV 저장을 마칩니다." : group.Connected ? "파형 미리보기 중 · Record로 기록 시작" : s.Message);
             if (s != null)
             {
                 stats.Text = ""; string savedText = "";
@@ -271,7 +271,7 @@ namespace SensorRecorder
             record.PerformClick(); WaitUntil(() => session.Snapshot(false).Boards[0].RecordedRows >= 300);
             finish.PerformClick(); WaitUntil(() => !session.Snapshot(false).Recording && File.Exists(firstPath) && File.Exists(secondBoardPath));
             string[] lines = File.ReadAllLines(firstPath);
-            if (lines.Length < 301 || lines[0] != CaptureEngine.Header || lines[1].Split(',').Length != 18 || !lines[1].StartsWith("demo_"))
+            if (lines.Length < 301 || !lines[0].StartsWith(CaptureEngine.Header + ",s1_dft321") || lines[1].Split(',').Length != (splitMode ? 20 : 21) || !lines[1].StartsWith("demo_"))
                 throw new Exception("Manual recording CSV failed.");
             if (splitMode)
             {

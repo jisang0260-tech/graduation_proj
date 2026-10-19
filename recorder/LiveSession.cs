@@ -7,7 +7,7 @@ namespace SensorRecorder
 {
     public sealed class LiveSnapshot
     {
-        public bool Running, Connected, Recording, Pending, Demo;
+        public bool Running, Connected, Recording, Pending, Demo, Finalizing;
         public long ReceivedRows, InvalidRows, MissingFrames, RecordedRows;
         public double? ReceivedHz;
         public string Message, Error, LastSavedPath, RecoveryPath;
@@ -28,8 +28,9 @@ namespace SensorRecorder
         private readonly bool demo;
         private readonly int sensorCount;
         private Thread thread;
+        private Thread finalizer;
         private volatile bool stopping;
-        private bool running, connected, recording, pending;
+        private bool running, connected, recording, pending, finalizing;
         private long recordedRows, invalidRows;
         private string message = "연결 준비 중", error, lastSavedPath, recoveryPath;
         private CaptureResult lastRecording;
@@ -75,7 +76,7 @@ namespace SensorRecorder
         {
             lock (gate)
             {
-                if ((!recording && !pending) || stopping) return;
+                if ((!recording && !pending) || stopping || finalizing) return;
                 commands.Enqueue(new Command { Stop = true });
                 message = "기록을 마무리하고 CSV를 저장합니다.";
             }
@@ -87,7 +88,7 @@ namespace SensorRecorder
         {
             lock (gate)
                 return new LiveSnapshot { Running = running, Connected = connected, Recording = recording,
-                    Pending = pending, Demo = demo, ReceivedRows = received.Rows, MissingFrames = received.ReceiveGaps,
+                    Pending = pending, Demo = demo, Finalizing = finalizing, ReceivedRows = received.Rows, MissingFrames = received.ReceiveGaps,
                     InvalidRows = invalidRows, RecordedRows = recordedRows, ReceivedHz = received.ReceivedHz,
                     Message = message, Error = error, LastSavedPath = lastSavedPath, LastRecording = lastRecording,
                     RecoveryPath = recoveryPath, Frames = includeFrames ? history.Snapshot() : null };
@@ -104,7 +105,7 @@ namespace SensorRecorder
                     if (command.Stop) FinishRecording();
                     else
                     {
-                        file = new RecordingFile(command.Path, rate, demo, command.StartedUs);
+                        file = new RecordingFile(command.Path, rate, demo, command.StartedUs, sensorCount);
                         lock (gate)
                         {
                             recording = true; pending = false; recordedRows = 0; error = null; recoveryPath = null;
@@ -124,6 +125,17 @@ namespace SensorRecorder
             if (file == null) return;
             RecordingFile closing = file;
             file = null;
+            lock (gate)
+            {
+                recording = false; pending = true; finalizing = true;
+                message = "DFT321 계산 중 · 전체 기록으로 CSV 열을 추가합니다.";
+            }
+            finalizer = new Thread(() => FinalizeRecording(closing)) { IsBackground = true, Name = "GY61 DFT321 CSV finalizer" };
+            finalizer.Start();
+        }
+
+        private void FinalizeRecording(RecordingFile closing)
+        {
             try
             {
                 CaptureResult result = closing.Complete();
@@ -145,7 +157,7 @@ namespace SensorRecorder
             finally
             {
                 try { closing.Dispose(); } catch { }
-                lock (gate) { recording = false; pending = false; }
+                lock (gate) { recording = false; pending = false; finalizing = false; }
             }
         }
 
@@ -207,6 +219,8 @@ namespace SensorRecorder
                 FinishRecording();
                 if (opened) { try { serial.WriteLine("s"); } catch { } }
                 try { serial.Dispose(); } catch { }
+                lock (gate) connected = false;
+                if (finalizer != null) finalizer.Join();
                 lock (gate)
                 {
                     running = false; connected = false; pending = false; commands.Clear();
@@ -220,7 +234,8 @@ namespace SensorRecorder
             Disconnect();
             Thread current;
             lock (gate) current = thread;
-            if (current != null && current != Thread.CurrentThread) current.Join(2500);
+            // Finalizing a long FFT may exceed 2.5 s; do not abandon a CSV on close.
+            if (current != null && current != Thread.CurrentThread) current.Join();
         }
     }
 }

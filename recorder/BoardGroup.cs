@@ -6,7 +6,7 @@ namespace SensorRecorder
     public sealed class GroupSnapshot
     {
         public LiveSnapshot[] Boards;
-        public bool Running, Connected, Recording;
+        public bool Running, Connected, Recording, Finalizing;
         public string Error;
     }
 
@@ -75,6 +75,7 @@ namespace SensorRecorder
                 LiveSnapshot s = sessions[i].Snapshot(includeFrames); result.Boards[i] = s;
                 result.Running |= s.Running; result.Connected &= s.Connected;
                 result.Recording |= s.Recording || s.Pending;
+                result.Finalizing |= s.Finalizing;
                 if (!String.IsNullOrEmpty(s.Error)) error = "보드 " + (i + 1) + ": " + s.Error;
             }
             if (sessions.Length == 2 && !disconnecting)

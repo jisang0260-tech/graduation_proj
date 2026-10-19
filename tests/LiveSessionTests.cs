@@ -77,7 +77,7 @@ public static class LiveSessionTests
             session.StartRecording(path); Wait(() => session.Snapshot(false).Recording);
             port.Frame(1); Wait(() => session.Snapshot(false).RecordedRows == 1);
             File.WriteAllText(path, "other measurement");
-            session.StopRecording(); Wait(() => !session.Snapshot(false).Recording);
+            session.StopRecording(); Wait(() => !session.Snapshot(false).Recording && !session.Snapshot(false).Pending);
             Check(File.ReadAllText(path) == "other measurement", "Do not overwrite a destination created mid-recording");
             Check(File.Exists(path + ".partial") && session.Snapshot(false).RecoveryPath == path + ".partial", "Keep recoverable data when finalization fails");
             Check(session.Snapshot(false).Connected, "File failure must not kill the preview");
