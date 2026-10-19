@@ -2,6 +2,7 @@ import argparse
 import csv
 import json
 import statistics
+import math
 from pathlib import Path
 
 
@@ -22,15 +23,23 @@ def analyze(source, output_dir):
     with source.open(encoding='utf-8-sig', newline='') as f:
         reader = csv.DictReader(f)
         expected = reader.fieldnames
-        if not expected or len(expected) != 18:
-            raise ValueError('Unexpected CSV header: expected 18 columns.')
+        base_fields = ['run', 'pc_rx_us', 'seq', 'tick', 'device_us', 'acq_us',
+                       'missed_ticks', 'short_writes', 'target_hz'] + [
+                           f's{s}_{axis}' for s in range(1, 4) for axis in 'xyz']
+        if (not expected or expected[:18] != base_fields or len(expected) > 21 or
+                expected[18:] != [f's{s}_dft321' for s in range(1, len(expected) - 17)]):
+            raise ValueError('Unexpected CSV header: expected 18 base columns and up to 3 sensor DFT321 columns.')
         for line_no, raw in enumerate(reader, 2):
             try:
                 if None in raw or any(raw.get(k) is None for k in expected):
                     raise ValueError('column count')
                 row = {'run': raw['run']}
-                for key in expected[1:]:
+                for key in expected[1:18]:
                     row[key] = int(raw[key])
+                for key in expected[18:]:
+                    row[key] = float(raw[key])
+                    if not math.isfinite(row[key]):
+                        raise ValueError('non-finite DFT321 value')
                 if any(not 0 <= row[f's{s}_{axis}'] <= 4095 for s in range(1, 4) for axis in 'xyz'):
                     raise ValueError('ADC value outside 0..4095')
                 row['source_row'] = line_no
