@@ -45,10 +45,10 @@ public static class HardwareRecorderCheck
                             string file = BoardGroup.BoardPath(path, board);
                             string[] rows = File.ReadAllLines(file);
                             CaptureResult result = stopped.Boards[board].LastRecording;
-                            if (rows.Length < 1001 || rows[0] != CaptureEngine.Header || File.Exists(file + ".partial"))
+                            if (rows.Length < 1001 || !rows[0].StartsWith(CaptureEngine.Header + ",s1_dft321") || File.Exists(file + ".partial"))
                                 throw new IOException("Real CSV finalization failed: " + file);
                             foreach (string row in rows)
-                                if (row.Split(',').Length != 18) throw new IOException("Invalid CSV schema: " + file);
+                                if (row.Split(',').Length != (board == 0 ? 20 : 19)) throw new IOException("Invalid CSV schema: " + file);
                             if (result.ReceiveGaps != 0 || result.SequenceErrors != 0 || result.TimeErrors != 0)
                                 throw new IOException("Non-contiguous real measurement frames: " + file);
                             if (!result.ReceivedHz.HasValue || Math.Abs(result.ReceivedHz.Value - 1000) > 10)

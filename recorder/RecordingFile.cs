@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Numerics;
 
 namespace SensorRecorder
 {
@@ -11,10 +12,16 @@ namespace SensorRecorder
         private StreamWriter writer;
         private readonly string path, partialPath, run;
         private readonly long startedUs;
+        private readonly int sensorCount;
         public readonly CaptureResult Result = new CaptureResult();
 
         public RecordingFile(string outputPath, int rate, bool demo, long nowUs)
+            : this(outputPath, rate, demo, nowUs, 3) { }
+
+        public RecordingFile(string outputPath, int rate, bool demo, long nowUs, int sensorCount)
         {
+            if (sensorCount < 1 || sensorCount > 3) throw new ArgumentOutOfRangeException("sensorCount");
+            this.sensorCount = sensorCount;
             CaptureOptions options = new CaptureOptions { Port = "stream", Rate = rate, Seconds = 1, OutputPath = outputPath };
             options.Validate();
             path = options.OutputPath;
@@ -47,8 +54,44 @@ namespace SensorRecorder
         public CaptureResult Complete()
         {
             Dispose();
-            // File.Move refuses to overwrite a file created during recording.
-            File.Move(partialPath, path);
+            string computedPath = path + ".dft321.partial";
+            int count = checked((int)Result.Rows);
+            double[][] calculated = new double[sensorCount][];
+            for (int sensor = 0; sensor < sensorCount; sensor++)
+            {
+                Complex[] x = new Complex[count], y = new Complex[count], z = new Complex[count];
+                using (StreamReader input = new StreamReader(partialPath))
+                {
+                    input.ReadLine();
+                    for (int row = 0; row < count; row++)
+                    {
+                        string line = input.ReadLine();
+                        if (line == null) throw new IOException("원본 CSV 행 수가 맞지 않습니다.");
+                        string[] fields = line.Split(','); int offset = 9 + sensor * 3;
+                        x[row] = Double.Parse(fields[offset], CultureInfo.InvariantCulture);
+                        y[row] = Double.Parse(fields[offset + 1], CultureInfo.InvariantCulture);
+                        z[row] = Double.Parse(fields[offset + 2], CultureInfo.InvariantCulture);
+                    }
+                }
+                calculated[sensor] = Dft321.Calculate(x, y, z);
+            }
+            using (FileStream computed = new FileStream(computedPath, FileMode.CreateNew, FileAccess.Write))
+            using (StreamWriter output = new StreamWriter(computed, new UTF8Encoding(false)))
+            using (StreamReader input = new StreamReader(partialPath))
+            {
+                string header = input.ReadLine();
+                for (int sensor = 0; sensor < sensorCount; sensor++) header += ",s" + (sensor + 1) + "_dft321";
+                output.WriteLine(header);
+                for (int row = 0; row < count; row++)
+                {
+                    string line = input.ReadLine();
+                    for (int sensor = 0; sensor < sensorCount; sensor++) line += "," + calculated[sensor][row].ToString("R", CultureInfo.InvariantCulture);
+                    output.WriteLine(line);
+                }
+            }
+            // Keep raw measurements intact until the enriched CSV is safely finalized.
+            File.Move(computedPath, path);
+            try { File.Delete(partialPath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
             return Result;
         }
 

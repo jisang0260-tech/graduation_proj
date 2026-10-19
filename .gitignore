@@ -1,6 +1,7 @@
 # Measurement data and analysis output stay on the measuring PC.
 *.csv
 *.csv.partial
+*.csv.dft321.partial
 sampling_results.json
 invalid_rows.json
 captures/
