@@ -17,7 +17,7 @@ if not exist "%HARDWARE_CSC%" (
   exit /b 1
 )
 set "HARDWARE_CHECK_EXE=%TEMP%\SensorHardwareCheck-%RANDOM%-%RANDOM%.exe"
-"%HARDWARE_CSC%" /nologo /codepage:65001 /target:exe /out:"%HARDWARE_CHECK_EXE%" /reference:System.dll recorder\CaptureModels.cs recorder\CaptureEngine.cs recorder\RecordingFile.cs recorder\WaveformBuffer.cs recorder\LiveSession.cs recorder\BoardGroup.cs tests\HardwareRecorderCheck.cs
+"%HARDWARE_CSC%" /nologo /codepage:65001 /target:exe /out:"%HARDWARE_CHECK_EXE%" /reference:System.dll /reference:System.Numerics.dll recorder\CaptureModels.cs recorder\CaptureEngine.cs recorder\Dft321.cs recorder\RecordingFile.cs recorder\WaveformBuffer.cs recorder\LiveSession.cs recorder\BoardGroup.cs tests\HardwareRecorderCheck.cs
 if errorlevel 1 (
   popd
   exit /b 1
