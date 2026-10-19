@@ -35,7 +35,7 @@ namespace SensorRecorder
         {
             string full = Path.GetFullPath(selectedPath);
             return Path.Combine(Path.GetDirectoryName(full), Path.GetFileNameWithoutExtension(full) +
-                (board == 0 ? "_board1_2sensors.csv" : "_board2_1sensor.csv"));
+                (board == 0 ? "_board1.csv" : "_board2.csv"));
         }
 
         public void StartRecording(string selectedPath)

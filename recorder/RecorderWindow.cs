@@ -107,8 +107,7 @@ namespace SensorRecorder
         private int SelectedRate { get { return rates.SelectedIndex == 0 ? 500 : rates.SelectedIndex == 1 ? 1000 : 0; } }
         private string NewOutput(string directory)
         {
-            return Path.Combine(directory, (demo.Checked ? "demo_" : "sensor_") + (SelectedRate == 0 ? "max" : SelectedRate + "hz") +
-                "_" + DateTime.Now.ToString("yyyyMMdd_HHmmss_fff") + ".csv");
+            return Path.Combine(directory, DateTime.Now.ToString("yyyyMMdd_HHmmss_fff") + ".csv");
         }
         private void RefreshPorts()
         {

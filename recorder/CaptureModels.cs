@@ -129,7 +129,9 @@ namespace SensorRecorder
         {
             port = new SerialPort(name, 115200, Parity.None, 8, StopBits.One);
             port.DtrEnable = true;
-            port.RtsEnable = true;
+            // Native USB Serial/JTAG uses RTS transitions for reset/boot control.
+            // Keep RTS inactive when opening, closing or reopening the data port.
+            port.RtsEnable = false;
             port.ReadTimeout = 250;
             port.WriteTimeout = 1000;
             port.ReadBufferSize = 1048576;

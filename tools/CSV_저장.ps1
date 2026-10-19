@@ -7,7 +7,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $serial = [System.IO.Ports.SerialPort]::new($Port,115200,[System.IO.Ports.Parity]::None,8,[System.IO.Ports.StopBits]::One)
 $serial.DtrEnable = $true
-$serial.RtsEnable = $true
+$serial.RtsEnable = $false
 $serial.ReadTimeout = 1000
 $serial.WriteTimeout = 1000
 $serial.ReadBufferSize = 1048576

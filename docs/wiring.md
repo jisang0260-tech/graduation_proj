@@ -86,6 +86,7 @@ https://espressif.github.io/arduino-esp32/package_esp32_index.json
 - COM 포트가 없거나 업로드가 `Connecting...`에서 멈춤: USB 케이블을 유지하고 `BOOT`을 누른 채 `RESET`을 한 번 눌렀다 뗍니다. 약 1초 후 `BOOT`을 뗍니다. 사진 방향 기준 왼쪽 버튼이 BOOT, 오른쪽 버튼이 RESET입니다. 새로 나타난 COM 포트를 선택하고 업로드합니다.
 - 업로드 후 출력 없음: BOOT을 누르지 않은 채 RESET을 한 번 누르고, 포트가 달라졌으면 다시 선택합니다. `g10`으로 측정을 시작합니다.
 - 포트가 사용 중: 시리얼 모니터/플로터와 CSV 기록기는 같은 포트를 동시에 열 수 없으므로 하나만 실행합니다.
+- 첫 연결은 되지만 재연결에서 ROM 메시지만 나오거나 8초 수신 중단이 발생하면 최신 실행 파일을 사용합니다. 기록기는 DTR을 켜고 RTS는 끈 상태로 데이터를 수신합니다. 이전 버전이 보드를 부트로더 상태로 남겼다면 BOOT을 누르지 않고 RESET만 한 번 누른 뒤 연결하세요. USB Serial/JTAG 제어 신호의 리셋 동작은 [ESP32-S3 기술 문서의 USB Serial/JTAG 장](https://documentation.espressif.com/esp32-s3_technical_reference_manual_en.pdf)을 참고하세요.
 - 센서 출력이 최솟값·최댓값에 붙거나 움직여도 반응하지 않음: 전원을 빼고 핀 라벨, 공통 GND와 빵판 접점을 확인합니다.
 
 공식 자료: [개발보드 핀 기능](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s3/esp32-s3-devkitc-1/user_guide_v1.0.html), [ADC API](https://docs.espressif.com/projects/arduino-esp32/en/latest/api/adc.html), [USB CDC 설정](https://docs.espressif.com/projects/arduino-esp32/en/latest/tutorials/cdc_dfu_flash.html).
