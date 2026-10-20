@@ -54,6 +54,7 @@ def fit_bank(dataset):
         templates.append({'sensor': sensor, 'speed_kmh': speed, 'window_count': len(positions),
                           'representative': dataset.items[index], 'mean_features': center.tolist()})
     metadata = {'schema_version': 1, 'kind': 'speed_conditioned_measured_template_bank',
+                'conditioner_fields': ['speed_kmh'],
                 'config': asdict(dataset.config), 'feature_names': list(FEATURE_NAMES), 'templates': templates,
                 'training_sessions': sorted(sessions), 'training_sources': sorted(sources),
                 'normalization_peak': max(float(np.max(np.abs(dataset.samples[train]))), 1e-9),
