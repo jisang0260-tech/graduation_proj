@@ -33,6 +33,7 @@ class HapticRenderer:
             ramp = np.sin(np.linspace(0, np.pi / 2, taper)) ** 2
             self.clips[:, :taper] *= ramp
             self.clips[:, -taper:] *= ramp[::-1]
+        self.clips -= self.clips.mean(axis=1, keepdims=True)
 
     def _sample(self, index, positions):
         if index is None:
