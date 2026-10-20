@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vehicle-haptic-lab"
+version = "0.1.0"
+description = "Independent CSV-to-haptic research pipeline for measured vehicle vibration"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.26"]
+
+[project.optional-dependencies]
+audio = ["sounddevice>=0.5"]
+
+[project.scripts]
+hapticlab = "hapticlab.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["hapticlab*"]

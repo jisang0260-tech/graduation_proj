@@ -13,3 +13,11 @@ __pycache__/
 bin/
 dist/
 *.pdb
+
+# Local labeled measurements, model artifacts and audio exports.
+data/
+models/
+exports/
+*.npz
+*.wav
+*.egg-info/
