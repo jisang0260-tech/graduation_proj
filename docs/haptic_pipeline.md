@@ -104,7 +104,7 @@ python -m hapticlab listen --model models/speed_bank.npz --sink audio --audio-de
 
 ## F1 UDP 입력
 
-현재 검증한 파서는 **UDP Format 2025, Car Telemetry packet ID 6, version 1**입니다. 플레이어 차량의 speed(km/h), RPM, throttle, brake, gear를 읽습니다. 다른 차량의 값을 잘못 읽지 않도록 플레이어 인덱스와 길이를 검사합니다. 중복·역순 패킷은 신선한 데이터로 취급하지 않고, 0.5초 동안 유효 telemetry가 없으면 출력이 무음으로 전환됩니다.
+파서는 **UDP Format 2025와 2026의 Car Telemetry packet ID 6, version 1**을 지원합니다. 플레이어 차량의 speed(km/h), RPM, throttle, brake, steer, gear를 읽습니다. 다른 차량의 값을 잘못 읽지 않도록 플레이어 인덱스와 길이를 검사합니다. 중복·역순 패킷은 신선한 데이터로 취급하지 않고, 0.5초 동안 유효 telemetry가 없으면 출력이 무음으로 전환됩니다.
 
 기본 리슨 주소는 같은 PC의 `127.0.0.1:20777`입니다. 먼저 장치 출력 없이 수신을 확인합니다.
 
@@ -113,7 +113,7 @@ python -m hapticlab listen --model models/speed_bank.npz --sink none --seconds 3
 python -m hapticlab listen --model models/speed_bank.npz --sink wav --wav exports/udp_capture.wav --seconds 30
 ```
 
-2026 네이티브 packet layout은 아직 구현하지 않았습니다. 2026 형식 패킷이 들어오면 명시적으로 거부합니다. 게임에서 제공하는 UDP Format 설정을 2025로 맞춰 사용하는 경로부터 검사하세요. 게임이나 모델의 세션은 별개이므로 실제 F1 게임과 연결한 수신·출력 검증이 추가로 필요합니다.
+두 형식은 EA 명세에 맞춘 로컬 UDP 패킷으로 검사했습니다. 실제 F1 게임과 연결한 수신·출력 검증이 추가로 필요합니다. 속도 라벨 없이 영상에서 구분한 동작으로 시작하려면 [동작별 스펙트럼 모델](event_haptics.md)을 사용하세요.
 
 확인한 1차 자료:
 

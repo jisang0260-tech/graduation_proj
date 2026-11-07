@@ -1,6 +1,6 @@
 # Sensor Wave — ESP32-S3 + GY-61 실시간 파형과 CSV 기록
 
-CSV를 이용한 속도 라벨링·파형 모델 학습·F1 UDP 입력·오디오형 햅틱 출력의 독립 모듈은 [CSV→햅틱 기본 구성](docs/haptic_pipeline.md)을 참고하세요. 측정 프로그램과 연결하지 않고 저장된 DFT321 CSV를 입력으로 사용합니다.
+실측 CSV로 동작별 진동을 학습하고 F1 25 / 2026 Season Pack의 UDP로 재생하려면 [동작별 햅틱 실행 안내](docs/event_haptics.md)를 참고하세요. 속도 라벨이 있는 데이터용 [실측 파형 템플릿 방식](docs/haptic_pipeline.md)도 사용할 수 있습니다.
 
 센서 3개의 XYZ를 실시간 파형으로 확인하고, **Record부터 기록 종료까지의 구간**을 CSV로 저장하는 Windows 프로그램입니다.
 
