@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "label_source": "User video annotations, with approximate transition margins",
+  "recordings": [
+    {
+      "recording_id": "20261023_144229_810",
+      "split": "train",
+      "boards": {
+        "board1": "../dist/captures/20261023_144229_810_board1.csv",
+        "board2": "../dist/captures/20261023_144229_810_board2.csv"
+      },
+      "segments": [
+        {"event": "idle", "start_s": 18.5, "end_s": 20.5},
+        {"event": "acceleration", "start_s": 22.5, "end_s": 27},
+        {"event": "braking", "start_s": 29, "end_s": 35},
+        {"event": "cornering", "start_s": 37, "end_s": 43},
+        {"event": "straight", "start_s": 45.5, "end_s": 51.5},
+        {"event": "cornering", "start_s": 54, "end_s": 58},
+        {"event": "cornering", "start_s": 72, "end_s": 76}
+      ]
+    },
+    {
+      "recording_id": "20261023_144836_235",
+      "split": "validation",
+      "boards": {
+        "board1": "../dist/captures/20261023_144836_235_board1.csv",
+        "board2": "../dist/captures/20261023_144836_235_board2.csv"
+      },
+      "segments": [
+        {"event": "acceleration", "start_s": 51, "end_s": 61},
+        {"event": "cornering", "start_s": 63, "end_s": 68},
+        {"event": "straight", "start_s": 70, "end_s": 71.5},
+        {"event": "straight", "start_s": 76, "end_s": 83},
+        {"event": "cornering", "start_s": 85, "end_s": 89}
+      ]
+    }
+  ]
+}
