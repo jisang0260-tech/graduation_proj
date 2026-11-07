@@ -7,6 +7,12 @@ import time
 
 HEADER = struct.Struct('<H5BQfIIBB')
 F1_2025_TELEMETRY_SIZE = 1352
+F1_2026_TELEMETRY_SIZE = 1448
+# EA packet 6: car count, per-car stride, and total packet size.
+CAR_TELEMETRY_LAYOUTS = {
+    2025: (22, 60, F1_2025_TELEMETRY_SIZE),
+    2026: (24, 59, F1_2026_TELEMETRY_SIZE),
+}
 
 
 class UnsupportedFormat(ValueError):
@@ -25,6 +31,7 @@ class CarTelemetry:
     session_time_s: float
     player_index: int
     packet_format: int = 2025
+    steer: float = 0.0
 
 
 def parse_packet(packet):
@@ -33,16 +40,17 @@ def parse_packet(packet):
     fmt, year, major, minor, version, packet_id, uid, session_time, frame, overall, player, secondary = HEADER.unpack_from(packet)
     if packet_id != 6:
         return None
-    if fmt != 2025:
-        raise UnsupportedFormat(f'UDP 형식 {fmt}는 아직 지원하지 않습니다. 게임에서 UDP Format 2025를 선택하세요.')
-    if version != 1 or len(packet) != F1_2025_TELEMETRY_SIZE or not 0 <= player < 22:
+    if fmt not in CAR_TELEMETRY_LAYOUTS:
+        raise UnsupportedFormat(f'UDP 형식 {fmt}는 지원하지 않습니다. 2025 또는 2026을 선택하세요.')
+    car_count, stride, packet_size = CAR_TELEMETRY_LAYOUTS[fmt]
+    if version != 1 or len(packet) != packet_size or not 0 <= player < car_count:
         raise ValueError('지원하지 않는 telemetry 버전/길이/플레이어 인덱스입니다.')
-    offset = HEADER.size + player * 60
+    offset = HEADER.size + player * stride
     speed, throttle, steer, brake, clutch, gear, rpm = struct.unpack_from('<HfffBbH', packet, offset)
     if (not all(math.isfinite(value) for value in (throttle, steer, brake, session_time)) or
             not 0 <= throttle <= 1 or not 0 <= brake <= 1 or not -1 <= steer <= 1 or not -1 <= gear <= 8):
         raise ValueError('잘못된 차량 telemetry 값입니다.')
-    return CarTelemetry(float(speed), rpm, throttle, brake, gear, uid, overall, session_time, player, fmt)
+    return CarTelemetry(float(speed), rpm, throttle, brake, gear, uid, overall, session_time, player, fmt, steer)
 
 
 class TelemetryState:

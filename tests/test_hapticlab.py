@@ -28,9 +28,10 @@ from hapticlab.telemetry import HEADER, TelemetryState, UnsupportedFormat, parse
 
 
 def telemetry_packet(speed=20, frame=1, uid=17, player=21, fmt=2025):
-    header = HEADER.pack(fmt, 25, 1, 0, 1, 6, uid, frame / 60, frame, frame, player, 255)
-    body = bytearray(22 * 60 + 3)
-    struct.pack_into('<HfffBbH', body, player * 60, speed, 0.5, -0.1, 0.25, 0, 3, 5000)
+    header = HEADER.pack(fmt, fmt % 100, 1, 0, 1, 6, uid, frame / 60, frame, frame, player, 255)
+    count, stride = (24, 59) if fmt == 2026 else (22, 60)
+    body = bytearray(count * stride + 3)
+    struct.pack_into('<HfffBbH', body, player * stride, speed, 0.5, -0.1, 0.25, 0, 3, 5000)
     return header + body
 
 
@@ -157,8 +158,11 @@ class FoundationTests(unittest.TestCase):
         sample = parse_packet(telemetry_packet(30))
         self.assertEqual((sample.speed_kmh, sample.rpm, sample.player_index, sample.gear), (30, 5000, 21, 3))
         self.assertAlmostEqual(sample.brake, 0.25)
+        sample26 = parse_packet(telemetry_packet(211, player=23, fmt=2026))
+        self.assertEqual((sample26.speed_kmh, sample26.player_index, sample26.packet_format), (211, 23, 2026))
+        self.assertAlmostEqual(sample26.steer, -0.1)
         with self.assertRaises(UnsupportedFormat):
-            parse_packet(telemetry_packet(fmt=2026))
+            parse_packet(telemetry_packet(fmt=2024))
         with self.assertRaises(ValueError):
             parse_packet(telemetry_packet()[:-1])
         with self.assertRaises(ValueError):
