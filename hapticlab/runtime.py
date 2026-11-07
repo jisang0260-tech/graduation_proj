@@ -3,7 +3,7 @@ import socket
 import threading
 import time
 
-from .telemetry import TelemetryState
+from .telemetry import CAR_TELEMETRY_LAYOUTS, TelemetryState
 
 
 def run_udp(renderer, sink, host='127.0.0.1', port=20777, seconds=None, timeout_s=0.5, status=print):
@@ -29,16 +29,20 @@ def run_udp(renderer, sink, host='127.0.0.1', port=20777, seconds=None, timeout_
 
         worker = threading.Thread(target=receive, name='F1 UDP receiver', daemon=True)
         worker.start()
-        status(json.dumps({'listening': sock.getsockname(), 'format': 2025, 'channels': renderer.sensors}, ensure_ascii=False))
+        status(json.dumps({'listening': sock.getsockname(), 'formats': list(CAR_TELEMETRY_LAYOUTS),
+                           'channels': renderer.sensors}, ensure_ascii=False))
         started = time.monotonic()
         last_status = started - 1
         frames = max(1, round(renderer.sample_rate * 0.01))
         while seconds is None or time.monotonic() - started < seconds:
             cycle = time.monotonic()
             sample = state.current()
-            sink.write(renderer.render(sample.speed_kmh if sample else None, frames))
+            condition = renderer.condition_for_telemetry(sample)
+            sink.write(renderer.render(condition, frames))
             if cycle - last_status >= 1:
                 status(json.dumps({'speed_kmh': sample.speed_kmh if sample else None,
+                                   'format': sample.packet_format if sample else None,
+                                   'rpm': sample.rpm if sample else None, 'condition': condition,
                                    'accepted': state.accepted, 'rejected': state.rejected,
                                    'last_error': state.last_error}, ensure_ascii=False))
                 last_status = cycle

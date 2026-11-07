@@ -7,7 +7,7 @@ from .schema import finite_number
 
 
 class HapticRenderer:
-    """Loop measured clips at their recorded time scale; crossfade profile changes."""
+    """Play bank waveforms at their native time scale and crossfade changes."""
 
     def __init__(self, bank, sensors=('sensor1',), sample_rate=48000, gain=0.1, peak_limit=0.25, fade_ms=20):
         if sample_rate < 8000 or not sensors:
@@ -42,6 +42,9 @@ class HapticRenderer:
         before = np.floor(positions).astype(np.int64) % len(clip)
         fraction = positions - np.floor(positions)
         return clip[before] * (1 - fraction) + clip[(before + 1) % len(clip)] * fraction
+
+    def condition_for_telemetry(self, sample):
+        return sample.speed_kmh if sample else None
 
     def render(self, speed_kmh, frames):
         if not isinstance(frames, int) or frames < 1:
