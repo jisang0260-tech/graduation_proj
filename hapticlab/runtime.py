@@ -34,11 +34,15 @@ def run_udp(renderer, sink, host='127.0.0.1', port=20777, seconds=None, timeout_
         started = time.monotonic()
         last_status = started - 1
         frames = max(1, round(renderer.sample_rate * 0.01))
-        while seconds is None or time.monotonic() - started < seconds:
+        frame_limit = round(seconds * renderer.sample_rate) if seconds is not None else None
+        written = 0
+        while frame_limit is None or written < frame_limit:
             cycle = time.monotonic()
             sample = state.current()
             condition = renderer.condition_for_telemetry(sample)
-            sink.write(renderer.render(condition, frames))
+            block_size = frames if frame_limit is None else min(frames, frame_limit - written)
+            sink.write(renderer.render(condition, block_size))
+            written += block_size
             if cycle - last_status >= 1:
                 status(json.dumps({'speed_kmh': sample.speed_kmh if sample else None,
                                    'format': sample.packet_format if sample else None,
@@ -46,7 +50,9 @@ def run_udp(renderer, sink, host='127.0.0.1', port=20777, seconds=None, timeout_
                                    'accepted': state.accepted, 'rejected': state.rejected,
                                    'last_error': state.last_error}, ensure_ascii=False))
                 last_status = cycle
-            stopped.wait(max(0, frames / renderer.sample_rate - (time.monotonic() - cycle)))
+            # Relative sleeps accumulate Windows timer rounding and shorten WAVs.
+            deadline = started + written / renderer.sample_rate
+            stopped.wait(max(0, deadline - time.monotonic()))
     except KeyboardInterrupt:
         pass
     finally:

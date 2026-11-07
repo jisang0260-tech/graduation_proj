@@ -108,4 +108,5 @@ class EventHapticsTests(unittest.TestCase):
         self.assertFalse(worker.is_alive())
         self.assertFalse(errors)
         self.assertEqual((states[0].accepted, states[0].rejected), (2, 0))
+        self.assertEqual(sum(len(block) for _, block in received), 7200)
         self.assertTrue(np.all(received[-1][1] == 0))
