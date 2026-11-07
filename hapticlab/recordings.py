@@ -19,11 +19,17 @@ class RecordedSignals:
 
 def read_source(source, base_dir, allow_demo=False):
     path = (Path(base_dir) / source.path).resolve()
+    return read_columns(path, source.sensors, allow_demo)
+
+
+def read_columns(path, columns, allow_demo=False):
+    """Read named sensor channels and verify the recorder's sample clock."""
+    path = Path(path).resolve()
     content = path.read_bytes()
     reader = csv.DictReader(io.StringIO(content.decode('utf-8-sig')))
-    required = {'device_us', 'seq', 'run', *source.sensors}
+    required = {'device_us', 'seq', 'run', *columns}
     if not reader.fieldnames or not required.issubset(reader.fieldnames):
-        raise ValueError(f'{path.name}: 필요한 DFT321/시간 열이 없습니다.')
+        raise ValueError(f'{path.name}: 필요한 센서/시간 열이 없습니다.')
     rows = list(reader)
     if len(rows) < 2:
         raise ValueError(f'{path.name}: 측정 행이 부족합니다.')
@@ -37,9 +43,9 @@ def read_source(source, base_dir, allow_demo=False):
     if np.max(delta) > 3 * np.median(delta):
         raise ValueError(f'{path.name}: 큰 시간 공백이 있어 자동 보간하지 않습니다.')
     signals = {name: np.array([float(row[column]) for row in rows], dtype=np.float64)
-               for column, name in source.sensors.items()}
+               for column, name in columns.items()}
     if any(not np.all(np.isfinite(values)) for values in signals.values()):
-        raise ValueError(f'{path.name}: 유효하지 않은 DFT321 값이 있습니다.')
+        raise ValueError(f'{path.name}: 유효하지 않은 센서 값이 있습니다.')
     demo = any(row['run'].startswith('demo_') for row in rows)
     if demo and not allow_demo:
         raise ValueError('가상 센서 기록입니다. 실제 학습에 섞지 마세요. 데모 검사에는 --allow-demo를 사용하세요.')
