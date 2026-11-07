@@ -5,8 +5,13 @@ import os
 from pathlib import Path
 import sys
 
+import numpy as np
+
 from .audio import DeviceSink, HapticRenderer, NullSink, WavSink
 from .dataset import build_dataset, load_dataset, save_dataset
+from .event_data import EVENTS, read_event_windows
+from .event_decoder import EventRenderer, decode_events
+from .event_model import fit_event_model, load_event_model, save_event_model
 from .manifest import read_manifest, write_manifest
 from .model import evaluate_bank, fit_bank, load_bank, save_bank
 from .runtime import run_udp
@@ -48,12 +53,21 @@ def label(args):
     emit({'manifest': str(manifest), 'recordings': len(records), 'speed_kmh': args.speed_kmh})
 
 
-def renderer(args, bank):
-    return HapticRenderer(bank, tuple(args.sensor or ['sensor1']), args.audio_rate, args.gain, args.peak_limit)
+def load_renderer(args):
+    with np.load(args.model, allow_pickle=False) as model_file:
+        event_model = 'power' in model_file.files
+    if event_model:
+        bank = decode_events(load_event_model(args.model))
+        sensors = sorted({item['sensor'] for item in bank.metadata['templates']})
+        default_sensor = 'sensor3' if 'sensor3' in sensors else sensors[0]
+        return EventRenderer(bank, tuple(args.sensor or [default_sensor]),
+                             args.audio_rate, args.gain, args.peak_limit)
+    return HapticRenderer(load_bank(args.model), tuple(args.sensor or ['sensor1']),
+                          args.audio_rate, args.gain, args.peak_limit)
 
 
 def make_parser():
-    parser = argparse.ArgumentParser(description='측정 CSV에서 속도 라벨별 햅틱 파형을 학습·재생하는 독립 모듈')
+    parser = argparse.ArgumentParser(description='실측 CSV로 햅틱 모델을 학습하고 F1 UDP로 재생')
     commands = parser.add_subparsers(dest='command', required=True)
     p = commands.add_parser('label', help='원본 CSV를 수정하지 않고 구간별 속도 라벨 등록')
     p.add_argument('--manifest', required=True)
@@ -84,17 +98,27 @@ def make_parser():
     p.add_argument('--model', required=True)
     p.add_argument('--split', choices=['validation', 'test'], default='validation')
     p.add_argument('--report')
+    p = commands.add_parser('fit-events', help='동작 라벨과 실측 XYZ로 진동 스펙트럼 학습')
+    p.add_argument('--manifest', required=True)
+    p.add_argument('--model', required=True)
+    p.add_argument('--sample-rate', type=int, default=1000)
+    p.add_argument('--window-s', type=float, default=1)
+    p.add_argument('--stride-s', type=float, default=0.5)
+    p.add_argument('--low-hz', type=float, default=5)
+    p.add_argument('--high-hz', type=float, default=200)
     for command in ('render', 'listen'):
         p = commands.add_parser(command, help='WAV 출력' if command == 'render' else 'F1 UDP 입력에서 햅틱 생성')
         p.add_argument('--model', required=True)
-        p.add_argument('--sensor', action='append', help='오디오 채널 순서대로 센서 지정. 기본 sensor1')
+        p.add_argument('--sensor', action='append', help='오디오 채널 순서대로 센서 지정')
         p.add_argument('--audio-rate', type=int, default=48000)
         p.add_argument('--gain', type=float, default=0.1)
         p.add_argument('--peak-limit', type=float, default=0.25)
         p.add_argument('--seconds', type=float, default=5 if command == 'render' else None)
         p.add_argument('--wav', required=command == 'render')
         if command == 'render':
-            p.add_argument('--speed-kmh', type=float, required=True)
+            selection = p.add_mutually_exclusive_group(required=True)
+            selection.add_argument('--speed-kmh', type=float)
+            selection.add_argument('--event', choices=EVENTS)
         else:
             p.add_argument('--sink', choices=['none', 'wav', 'audio'], default='none')
             p.add_argument('--host', default='127.0.0.1')
@@ -122,6 +146,15 @@ def main(argv=None):
             bank = fit_bank(load_dataset(args.dataset))
             save_bank(args.model, bank)
             emit({'model': args.model, 'kind': bank.metadata['kind'], 'templates': len(bank.waveforms), 'sessions': bank.metadata['training_sessions']})
+        elif args.command == 'fit-events':
+            config = DatasetConfig(args.sample_rate, args.window_s, args.stride_s, args.low_hz, args.high_hz)
+            windows, provenance = read_event_windows(args.manifest, config)
+            model = fit_event_model(windows, config, provenance)
+            save_event_model(args.model, model)
+            emit({'model': args.model, 'kind': model.metadata['kind'],
+                  'train_windows': model.metadata['train_windows'],
+                  'events': sorted({item['event'] for item in model.metadata['templates']}),
+                  'validation': model.metadata['validation']})
         elif args.command == 'evaluate':
             report = evaluate_bank(load_bank(args.model), load_dataset(args.dataset), args.split)
             if args.report:
@@ -131,24 +164,29 @@ def main(argv=None):
                     json.dump(report, output, ensure_ascii=False, indent=2, allow_nan=False)
             emit(report)
         elif args.command in ('render', 'listen'):
-            bank = load_bank(args.model)
-            audio = renderer(args, bank)
+            audio = load_renderer(args)
             if args.seconds is not None:
                 finite_number(args.seconds, 'seconds', 0.01)
             if args.command == 'render':
-                finite_number(args.speed_kmh, 'speed_kmh', 0)
-                if any(bank.select(sensor, args.speed_kmh) is None for sensor in audio.sensors):
-                    raise ValueError('학습 범위 밖 속도입니다. 고속 진동을 외삽하지 않습니다.')
+                if isinstance(audio, EventRenderer):
+                    if args.event is None:
+                        raise ValueError('동작 모델을 WAV로 만들려면 --event를 지정하세요.')
+                    condition = args.event
+                else:
+                    condition = finite_number(args.speed_kmh, 'speed_kmh', 0)
+                if any(audio.bank.select(sensor, condition) is None for sensor in audio.sensors):
+                    raise ValueError('선택한 센서에서 지원하는 학습 조건이 아닙니다.')
                 sink = WavSink(args.wav, audio.sample_rate, len(audio.sensors))
                 try:
                     remaining = round(args.seconds * audio.sample_rate)
                     while remaining:
                         frames = min(4800, remaining)
-                        sink.write(audio.render(args.speed_kmh, frames))
+                        sink.write(audio.render(condition, frames))
                         remaining -= frames
                 finally:
                     sink.close()
-                emit({'wav': args.wav, 'speed_kmh': args.speed_kmh, 'channels': audio.sensors, 'seconds': args.seconds})
+                label_key = 'event' if args.event is not None else 'speed_kmh'
+                emit({'wav': args.wav, label_key: condition, 'channels': audio.sensors, 'seconds': args.seconds})
             else:
                 if args.sink == 'wav' and not args.wav:
                     raise ValueError('WAV 출력 경로 --wav가 필요합니다.')
