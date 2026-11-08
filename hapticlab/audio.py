@@ -23,9 +23,9 @@ class HapticRenderer:
         self.gain, self.peak_limit = float(gain), float(peak_limit)
         self.fade_frames = max(1, round(fade_ms * sample_rate / 1000))
         self.positions = [0.0] * len(sensors)
-        self.current = [None] * len(sensors)
-        self.previous = [None] * len(sensors)
-        self.fade_progress = [self.fade_frames] * len(sensors)
+        self.weights = [{} for _ in self.sensors]
+        self.targets = [{} for _ in self.sensors]
+        self.fade_remaining = [0] * len(self.sensors)
         self.clips = bank.waveforms.astype(np.float64) / bank.metadata['normalization_peak']
         self.clips -= self.clips.mean(axis=1, keepdims=True)
         taper = min(round(bank.sample_rate_hz * 0.005), self.clips.shape[1] // 4)
@@ -36,8 +36,6 @@ class HapticRenderer:
         self.clips -= self.clips.mean(axis=1, keepdims=True)
 
     def _sample(self, index, positions):
-        if index is None:
-            return np.zeros(len(positions))
         clip = self.clips[index]
         before = np.floor(positions).astype(np.int64) % len(clip)
         fraction = positions - np.floor(positions)
@@ -46,22 +44,36 @@ class HapticRenderer:
     def render(self, speed_kmh, frames):
         if not isinstance(frames, int) or frames < 1:
             raise ValueError('오디오 블록 길이는 양의 정수여야 합니다.')
-        output = np.empty((frames, len(self.sensors)), dtype=np.float64)
+        output = np.zeros((frames, len(self.sensors)), dtype=np.float64)
+        steps = np.arange(1, frames + 1)
+        step_size = self.bank.sample_rate_hz / self.sample_rate
         for channel, sensor in enumerate(self.sensors):
-            index = self.bank.select(sensor, speed_kmh) if speed_kmh is not None else None
-            if index != self.current[channel]:
-                self.previous[channel], self.current[channel] = self.current[channel], index
-                self.fade_progress[channel] = 0
-            positions = (self.positions[channel] + np.arange(frames) * self.bank.sample_rate_hz / self.sample_rate) % self.clips.shape[1]
-            target = self._sample(index, positions)
-            if self.fade_progress[channel] < self.fade_frames:
-                previous = self._sample(self.previous[channel], positions)
-                alpha = np.minimum(1, (self.fade_progress[channel] + np.arange(frames) + 1) / self.fade_frames)
-                target = previous * (1 - alpha) + target * alpha
-                self.fade_progress[channel] += frames
-            self.positions[channel] = (positions[-1] + self.bank.sample_rate_hz / self.sample_rate) % self.clips.shape[1]
-            output[:, channel] = target * self.gain
-        return np.clip(output, -self.peak_limit, self.peak_limit).astype(np.float32)
+            target = self.bank.blend(sensor, speed_kmh) if speed_kmh is not None else {}
+            if target != self.targets[channel]:
+                self.targets[channel] = target
+                self.fade_remaining[channel] = self.fade_frames
+
+            positions = (self.positions[channel] + (steps - 1) * step_size) % self.clips.shape[1]
+            remaining = self.fade_remaining[channel]
+            if remaining:
+                # Continue from the last rendered mix even if speed changed mid-fade.
+                alpha = np.minimum(1, steps / remaining)
+                previous = self.weights[channel]
+                updated = {}
+                for index in previous.keys() | target.keys():
+                    start = previous.get(index, 0.0)
+                    end = target.get(index, 0.0)
+                    weight = start * (1 - alpha) + end * alpha
+                    output[:, channel] += self._sample(index, positions) * weight
+                    if weight[-1] > 0:
+                        updated[index] = weight[-1]
+                self.weights[channel] = updated
+                self.fade_remaining[channel] = max(0, remaining - frames)
+            else:
+                for index, weight in target.items():
+                    output[:, channel] += self._sample(index, positions) * weight
+            self.positions[channel] = (positions[-1] + step_size) % self.clips.shape[1]
+        return np.clip(output * self.gain, -self.peak_limit, self.peak_limit).astype(np.float32)
 
 
 class WavSink:

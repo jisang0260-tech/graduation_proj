@@ -136,6 +136,30 @@ class FoundationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             HapticRenderer(self.bank, gain=float('nan'))
 
+    def test_intermediate_speed_blends_neighboring_clips(self):
+        low = self.bank.select('sensor1', 20)
+        high = self.bank.select('sensor1', 30)
+        self.assertEqual(self.bank.blend('sensor1', 22.5), {low: 0.75, high: 0.25})
+        self.assertEqual(self.bank.blend('sensor1', 25, max_distance_kmh=4), {})
+        self.assertEqual(self.bank.blend('sensor1', 32), {})
+        audio = [HapticRenderer(self.bank) for _ in range(3)]
+        left, middle, right = [renderer.render(speed, 4800)
+                               for renderer, speed in zip(audio, (20, 25, 30))]
+        np.testing.assert_allclose(middle, (left + right) / 2, atol=1e-8)
+        self.assertGreater(np.max(np.abs(middle)), 0.001)
+
+    def test_speed_change_during_fade_uses_last_rendered_mix(self):
+        audio = HapticRenderer(self.bank, sample_rate=8000, gain=1, peak_limit=1)
+        low = self.bank.select('sensor1', 20)
+        high = self.bank.select('sensor1', 30)
+        audio.render(20, audio.fade_frames)
+        audio.render(30, audio.fade_frames // 2)
+        position = np.array([audio.positions[0]])
+        alpha = 1 / audio.fade_frames
+        expected = (audio._sample(low, position) * (0.5 * (1 - alpha) + alpha)
+                    + audio._sample(high, position) * (0.5 * (1 - alpha)))
+        np.testing.assert_allclose(audio.render(20, 1)[:, 0], expected, atol=1e-8)
+
     def test_export_is_real_pcm_with_expected_rate_and_duration(self):
         path = self.root / 'bounded.wav'
         audio = HapticRenderer(self.bank)
