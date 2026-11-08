@@ -17,18 +17,35 @@ class TemplateBank:
     def sample_rate_hz(self):
         return self.metadata['config']['sample_rate_hz']
 
-    def select(self, sensor, speed_kmh, max_distance_kmh=5.0):
+    def blend(self, sensor, speed_kmh, max_distance_kmh=5.0):
+        """Return template weights within the measured speed range."""
         speed_kmh = finite_number(speed_kmh, 'speed_kmh', 0)
-        finite_number(max_distance_kmh, 'max_distance_kmh', 0)
-        candidates = [(i, item) for i, item in enumerate(self.metadata['templates']) if item['sensor'] == sensor]
+        max_distance_kmh = finite_number(max_distance_kmh, 'max_distance_kmh', 0)
+        candidates = sorted((item['speed_kmh'], index)
+                            for index, item in enumerate(self.metadata['templates'])
+                            if item['sensor'] == sensor)
         if not candidates:
             raise ValueError(f'학습된 센서가 없습니다: {sensor}')
-        minimum = min(item['speed_kmh'] for _, item in candidates)
-        maximum = max(item['speed_kmh'] for _, item in candidates)
-        if not minimum <= speed_kmh <= maximum:
-            return None
-        index, item = min(candidates, key=lambda pair: (abs(pair[1]['speed_kmh'] - speed_kmh), pair[1]['speed_kmh']))
-        return index if abs(item['speed_kmh'] - speed_kmh) <= max_distance_kmh else None
+        if not candidates[0][0] <= speed_kmh <= candidates[-1][0]:
+            return {}
+        upper = next(i for i, (speed, _) in enumerate(candidates) if speed >= speed_kmh)
+        high_speed, high_index = candidates[upper]
+        if high_speed == speed_kmh:
+            return {high_index: 1.0}
+        low_speed, low_index = candidates[upper - 1]
+        if high_speed - low_speed <= 2 * max_distance_kmh:
+            fraction = (speed_kmh - low_speed) / (high_speed - low_speed)
+            return {low_index: 1 - fraction, high_index: fraction}
+        # A wide gap has insufficient coverage for interpolation.
+        if speed_kmh - low_speed <= max_distance_kmh:
+            return {low_index: 1.0}
+        if high_speed - speed_kmh <= max_distance_kmh:
+            return {high_index: 1.0}
+        return {}
+
+    def select(self, sensor, speed_kmh, max_distance_kmh=5.0):
+        weights = self.blend(sensor, speed_kmh, max_distance_kmh)
+        return max(weights, key=weights.get, default=None)
 
 
 def fit_bank(dataset):
@@ -97,12 +114,13 @@ def evaluate_bank(bank, dataset, split='validation'):
         item = dataset.items[i]
         if item['session_id'] in bank.metadata['training_sessions'] or item['source_sha256'] in bank.metadata['training_sources']:
             raise ValueError('평가 데이터가 학습 원본/세션과 겹칩니다.')
-        index = bank.select(item['sensor'], item['speed_kmh'])
-        if index is None:
+        weights = bank.blend(item['sensor'], item['speed_kmh'])
+        if not weights:
             unsupported += 1
             continue
         actual = vibration_features(dataset.samples[i], dataset.config.sample_rate_hz)
-        predicted = vibration_features(bank.waveforms[index], bank.sample_rate_hz)
+        waveform = sum(bank.waveforms[index] * weight for index, weight in weights.items())
+        predicted = vibration_features(waveform, bank.sample_rate_hz)
         errors.append(np.abs(actual - predicted))
     mean = np.mean(errors, axis=0) if errors else None
     return {'split': split, 'total_windows': len(indices), 'evaluated_windows': len(errors),
