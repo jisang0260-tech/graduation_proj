@@ -133,8 +133,16 @@ python -m hapticlab listen --model models/speed_bank.npz --sink wav --wav export
 | `audio.py` | WAV와 선택한 오디오 장치 출력 |
 | `demo.py`, `tests/test_hapticlab.py` | 합성 전체 흐름과 회귀 검사 |
 
+저장소 루트에서 Python 의존성을 설치한 환경으로 실행합니다. 다음 명령은 속도 기반 파이프라인과 동작별 햅틱 모델의 테스트를 함께 실행합니다.
+
 ```powershell
-python -m unittest discover -s tests -p test_hapticlab.py -v
+python -m unittest discover -s tests -p "test_*.py" -v
+```
+
+CSV 분석 검사는 독립 실행 함수이므로 `unittest` 검색으로 실행되지 않습니다. 별도로 실행합니다.
+
+```powershell
+python tests/test_csv_analysis.py
 ```
 
 검사는 합성 CSV, 라벨 분할 누수 방지, 대역 제한, 모델 선택, PCM 출력, 실제 로컬 UDP 소켓의 입력→렌더링→timeout 무음을 포함합니다. 합성 검사 통과를 실제 주행 학습·게임 수신·물리 햅틱 품질 검증으로 해석하지 않습니다.
