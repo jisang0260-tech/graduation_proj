@@ -1,8 +1,10 @@
 """Package measured seat clips from a speed lookup and its labeled windows."""
 
 import argparse
+from collections import defaultdict
 import csv
 import math
+from statistics import median
 import struct
 import wave
 from pathlib import Path
@@ -36,6 +38,10 @@ def save_clip(source, destination, start, end):
 
 def prepare(lookup_dir, wav_dir, output_dir):
     windows = {row['window_id']: row for row in read_rows(lookup_dir / 'labeled_windows.csv')}
+    boundary_candidates = defaultdict(list)
+    for window in windows.values():
+        if window['status'] == 'speed_boundary_uncertain' and window['sync_status'] == 'matched':
+            boundary_candidates[int(window['speed_bin_candidate_kmh'])].append(window)
     bins = read_rows(lookup_dir / 'speed_vibration_lookup.csv')
     output_dir.mkdir(parents=True, exist_ok=True)
     manifest = []
@@ -47,18 +53,27 @@ def prepare(lookup_dir, wav_dir, output_dir):
         if lower != previous_upper or upper <= lower or count < 0 or bool(count) != bool(window_id):
             raise ValueError(f'Invalid speed bin: {lower}–{upper}')
         previous_upper = upper
-        if not count:
-            continue
-        window = windows[window_id]
-        if window['status'] != 'included' or int(window['speed_bin_candidate_kmh']) != lower:
-            raise ValueError(f'Invalid representative window: {window_id}')
+        if count:
+            window = windows[window_id]
+            if window['status'] != 'included' or int(window['speed_bin_candidate_kmh']) != lower:
+                raise ValueError(f'Invalid representative window: {window_id}')
+            confidence = 'strict'
+        else:
+            candidates = boundary_candidates[lower]
+            if not candidates:
+                continue
+            rms = 'seat_back_rms_ms2_est'
+            center = median(float(candidate[rms]) for candidate in candidates)
+            window = min(candidates, key=lambda candidate: (abs(float(candidate[rms]) - center), int(candidate['window_id'])))
+            window_id, count = window['window_id'], len(candidates)
+            confidence = 'estimated_speed'
         recording = window['recording']
         start, end = (float(window[key]) for key in ('csv_window_start_s', 'csv_window_end_s'))
         source = wav_dir / f'{recording}_sensor3_seat.wav'
         name = f'seat_{lower:02d}_{upper:02d}_kmh.wav'
         save_clip(source, output_dir / name, start, end)
         manifest.append((str(lower), str(upper), name, recording, window_id,
-                         f'{start:.3f}', f'{end:.3f}', str(count)))
+                         f'{start:.3f}', f'{end:.3f}', str(count), confidence))
     if not manifest:
         raise ValueError('No playable speed bins')
     (output_dir / 'clips.tsv').write_text(''.join('\t'.join(row) + '\n' for row in manifest), encoding='utf-8')

@@ -16,6 +16,7 @@ internal sealed class SeatClip
     public readonly string Start;
     public readonly string End;
     public readonly string Count;
+    public readonly bool EstimatedSpeed;
 
     public SeatClip(string[] fields, string directory)
     {
@@ -29,6 +30,9 @@ internal sealed class SeatClip
         Start = fields[5];
         End = fields[6];
         Count = fields[7];
+        if (fields.Length == 9 && fields[8] != "strict" && fields[8] != "estimated_speed")
+            throw new InvalidDataException("속도 판독 표시가 올바르지 않습니다.");
+        EstimatedSpeed = fields.Length == 9 && fields[8] == "estimated_speed";
     }
 
     public string Range { get { return string.Format("{0} 이상 {1} 미만 km/h", Lower, Upper); } }
@@ -59,7 +63,8 @@ internal sealed class LookupAudioPlayer : Form
         foreach (string line in File.ReadAllLines(Path.Combine(directory, "clips.tsv")))
         {
             string[] fields = line.Split('\t');
-            if (fields.Length != 8) throw new InvalidDataException("오디오 목록 형식이 올바르지 않습니다.");
+            if (fields.Length != 8 && fields.Length != 9)
+                throw new InvalidDataException("오디오 목록 형식이 올바르지 않습니다.");
             var clip = new SeatClip(fields, directory);
             if (clip.Lower < previousUpper || !File.Exists(clip.FilePath))
                 throw new InvalidDataException("오디오 목록과 WAV 파일을 확인하세요.");
@@ -156,7 +161,8 @@ internal sealed class LookupAudioPlayer : Form
                 status.Text = "이 속도 구간에 재생할 실측 샘플이 없습니다.";
                 return;
             }
-            status.Text = string.Format("{0} · 표본 {1}개 중 대표 구간\n기록 {2} · {3}–{4}초", clip.Range, clip.Count, clip.Recording, clip.Start, clip.End);
+            string selection = clip.EstimatedSpeed ? "속도 경계가 불확실한 실측 후보" : "실측 표본";
+            status.Text = string.Format("{0} · {1} {2}개 중 대표\n기록 {3} · {4}–{5}초", clip.Range, selection, clip.Count, clip.Recording, clip.Start, clip.End);
             if (play)
             {
                 if (!PlayWav(clip.FilePath))
