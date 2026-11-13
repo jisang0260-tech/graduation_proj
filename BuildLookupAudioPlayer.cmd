@@ -15,6 +15,11 @@ if not exist "%LOOKUP_CSC%" (
   exit /b 1
 )
 if not exist "dist\SpeedHaptics" mkdir "dist\SpeedHaptics"
+"%LOOKUP_CSC%" /nologo /codepage:65001 /optimize+ /target:exe /out:dist\SpeedHaptics\SpeedHapticsBridge.exe tools\LookupF1Bridge.cs tools\LookupBridgeAudio.cs tools\LookupBridgeSignal.cs
+if errorlevel 1 (
+  popd
+  exit /b 1
+)
 "%LOOKUP_CSC%" /nologo /codepage:65001 /optimize+ /target:winexe /out:dist\SpeedHaptics\SpeedHaptics.exe /reference:System.Drawing.dll /reference:System.Windows.Forms.dll tools\LookupAudioPlayer.cs
 if errorlevel 1 (
   popd

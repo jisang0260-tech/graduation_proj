@@ -1,9 +1,12 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows.Forms;
 
 internal sealed class LookupClip
@@ -31,9 +34,19 @@ internal sealed class LookupClip
 
 internal sealed class LookupAudioPlayer : Form
 {
+    private static readonly string[] Locations = { "핸들 왼쪽", "핸들 오른쪽", "시트 뒤" };
     private readonly List<LookupClip> clips;
     private readonly NumericUpDown speed = new NumericUpDown();
     private readonly Label status = new Label();
+    private readonly Label f1Status = new Label();
+    private readonly ComboBox f1Sensor = new ComboBox();
+    private readonly Button f1Toggle = new Button();
+    private readonly List<Button> manualPlayButtons = new List<Button>();
+    private readonly Timer f1Timer = new Timer { Interval = 100 };
+    private Process bridge;
+    private ConcurrentQueue<string> bridgeMessages;
+    private Stopwatch bridgeStopping;
+    private string bridgeError;
     private const uint PlayFlags = 0x00020003; // Filename, no system fallback, asynchronous.
     [DllImport("winmm.dll", EntryPoint = "PlaySoundW", ExactSpelling = true, CharSet = CharSet.Unicode)]
     private static extern bool PlaySound(string path, IntPtr module, uint flags);
@@ -68,17 +81,18 @@ internal sealed class LookupAudioPlayer : Form
         clips = bank;
         Text = "속도별 진동 재생";
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(640, 255);
-        MinimumSize = new Size(656, 294);
+        ClientSize = new Size(640, 333);
+        MinimumSize = new Size(656, 372);
         Font = new Font("Malgun Gothic", 10);
         BackColor = Color.FromArgb(242, 246, 250);
         ForeColor = Color.FromArgb(25, 43, 62);
         AutoScaleMode = AutoScaleMode.Dpi;
 
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(20, 14, 20, 14), RowCount = 4, ColumnCount = 1 };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(20, 14, 20, 14), RowCount = 5, ColumnCount = 1 };
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 86));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 45));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         var heading = new Label { Text = "속도별 진동 재생", Font = new Font(Font.FontFamily, 19, FontStyle.Bold), AutoSize = true };
         layout.Controls.Add(heading, 0, 0);
@@ -99,25 +113,25 @@ internal sealed class LookupAudioPlayer : Form
         layout.Controls.Add(controls, 0, 1);
 
         var channels = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 1, ColumnCount = 3, Margin = new Padding(0, 0, 0, 8) };
-        string[] locations = { "핸들 왼쪽", "핸들 오른쪽", "시트 뒤" };
-        for (int i = 0; i < locations.Length; i++)
+        for (int i = 0; i < Locations.Length; i++)
         {
             int sensor = i;
-            channels.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / locations.Length));
+            channels.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / Locations.Length));
             var channel = new TableLayoutPanel {
                 Dock = DockStyle.Fill, BackColor = Color.White, RowCount = 2, ColumnCount = 1,
                 Margin = new Padding(3, 0, 3, 0), Padding = new Padding(10, 6, 10, 6)
             };
             channel.RowStyles.Add(new RowStyle(SizeType.Absolute, 25));
             channel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            channel.Controls.Add(new Label { Text = locations[i], Font = new Font(Font, FontStyle.Bold), AutoSize = true }, 0, 0);
+            channel.Controls.Add(new Label { Text = Locations[i], Font = new Font(Font, FontStyle.Bold), AutoSize = true }, 0, 0);
             var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = new Padding(0) };
             var play = new Button { Text = "재생", Width = 57, Height = 31, BackColor = Color.FromArgb(21, 74, 115), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
             var save = new Button { Text = "WAV 저장", Width = 88, Height = 31 };
-            play.AccessibleName = locations[i] + " 재생";
-            save.AccessibleName = locations[i] + " WAV 저장";
-            play.Click += delegate { Perform(sensor, locations[sensor], true); };
-            save.Click += delegate { Perform(sensor, locations[sensor], false); };
+            play.AccessibleName = Locations[i] + " 재생";
+            save.AccessibleName = Locations[i] + " WAV 저장";
+            play.Click += delegate { Perform(sensor, Locations[sensor], true); };
+            save.Click += delegate { Perform(sensor, Locations[sensor], false); };
+            manualPlayButtons.Add(play);
             actions.Controls.Add(play);
             actions.Controls.Add(save);
             channel.Controls.Add(actions, 0, 1);
@@ -127,15 +141,196 @@ internal sealed class LookupAudioPlayer : Form
         status.Dock = DockStyle.Fill;
         status.Padding = new Padding(4, 4, 0, 0);
         layout.Controls.Add(status, 0, 3);
+        layout.Controls.Add(CreateF1Panel(), 0, 4);
         Controls.Add(layout);
         Shown += delegate { speed.Focus(); speed.Select(0, speed.Text.Length); };
-        FormClosed += delegate { PlaySound(null, IntPtr.Zero, 0); };
+        FormClosing += delegate { CloseBridge(); };
+        FormClosed += delegate { PlaySound(null, IntPtr.Zero, 0); f1Timer.Dispose(); };
+    }
+
+    private Control CreateF1Panel()
+    {
+        var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2,
+            BackColor = Color.White, Padding = new Padding(8, 4, 8, 4), Margin = new Padding(3, 0, 3, 0) };
+        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+        panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        var controls = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = new Padding(0) };
+        controls.Controls.Add(new Label { Text = "F1 UDP", AutoSize = true, Font = new Font(Font, FontStyle.Bold), Margin = new Padding(3, 9, 8, 0) });
+        f1Sensor.DropDownStyle = ComboBoxStyle.DropDownList;
+        f1Sensor.Items.AddRange(Locations);
+        f1Sensor.SelectedIndex = 2;
+        f1Sensor.Width = 142;
+        f1Sensor.Margin = new Padding(0, 6, 6, 0);
+        f1Sensor.AccessibleName = "F1 재생 센서";
+        f1Toggle.Text = "F1 연결 시작";
+        f1Toggle.Width = 118;
+        f1Toggle.Height = 31;
+        f1Toggle.Click += delegate {
+            if (bridge == null) StartBridge();
+            else RequestBridgeStop();
+        };
+        controls.Controls.Add(f1Sensor);
+        controls.Controls.Add(f1Toggle);
+        f1Status.Dock = DockStyle.Fill;
+        f1Status.Text = "게임의 UDP를 켠 뒤 연결하세요.";
+        f1Status.Margin = new Padding(3, 0, 0, 0);
+        panel.Controls.Add(controls, 0, 0);
+        panel.Controls.Add(f1Status, 0, 1);
+        f1Timer.Tick += delegate { RefreshBridge(); };
+        return panel;
+    }
+
+    private void StartBridge()
+    {
+        string directory = AppDomain.CurrentDomain.BaseDirectory;
+        string executable = Path.Combine(directory, "SpeedHapticsBridge.exe");
+        if (!File.Exists(executable))
+        {
+            f1Status.Text = "F1 연결 파일 SpeedHapticsBridge.exe를 찾을 수 없습니다.";
+            return;
+        }
+
+        var messages = new ConcurrentQueue<string>();
+        var child = new Process {
+            StartInfo = new ProcessStartInfo {
+                FileName = executable,
+                Arguments = "--clips \"" + Path.Combine(directory, "clips") + "\" --sensor " + LookupClip.ChannelIds[f1Sensor.SelectedIndex],
+                WorkingDirectory = directory,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8
+            }
+        };
+        child.OutputDataReceived += delegate(object sender, DataReceivedEventArgs args) {
+            if (args.Data != null) messages.Enqueue(args.Data);
+        };
+        child.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs args) {
+            if (!string.IsNullOrWhiteSpace(args.Data)) messages.Enqueue("ERROR " + args.Data);
+        };
+        try
+        {
+            PlaySound(null, IntPtr.Zero, 0);
+            child.Start();
+            bridge = child;
+            bridgeMessages = messages;
+            bridgeError = null;
+            child.BeginOutputReadLine();
+            child.BeginErrorReadLine();
+            f1Toggle.Text = "F1 연결 종료";
+            f1Sensor.Enabled = false;
+            SetManualPlaybackEnabled(false);
+            f1Status.Text = "F1 UDP 연결을 시작하는 중입니다.";
+            f1Timer.Start();
+        }
+        catch (Exception error)
+        {
+            if (bridge == child) CloseBridge();
+            else child.Dispose();
+            f1Status.Text = "F1 연결 실패 · " + error.Message;
+        }
+    }
+
+    private void SetManualPlaybackEnabled(bool enabled)
+    {
+        foreach (Button button in manualPlayButtons) button.Enabled = enabled;
+    }
+
+    private void RequestBridgeStop()
+    {
+        if (bridgeStopping != null) return;
+        bridgeStopping = Stopwatch.StartNew();
+        f1Toggle.Enabled = false;
+        f1Status.Text = "F1 연결을 종료하는 중입니다.";
+        try
+        {
+            if (!bridge.HasExited)
+            {
+                bridge.StandardInput.WriteLine("stop");
+                bridge.StandardInput.Close();
+            }
+        }
+        catch (IOException) { }
+        catch (InvalidOperationException) { }
+    }
+
+    private void RefreshBridge()
+    {
+        if (bridge == null) return;
+        bool exited = bridge.HasExited;
+        if (exited) bridge.WaitForExit(); // Drain redirected output from the exited process.
+        string message;
+        while (bridgeMessages.TryDequeue(out message))
+        {
+            if (message.StartsWith("ERROR ", StringComparison.Ordinal)) bridgeError = message.Substring(6);
+            if (bridgeStopping == null) ShowBridgeMessage(message);
+        }
+        if (exited)
+        {
+            bool requested = bridgeStopping != null;
+            int exitCode = bridge.ExitCode;
+            FinishBridge();
+            f1Status.Text = requested ? "F1 연결을 종료했습니다." :
+                "F1 연결이 종료됐습니다." + (bridgeError != null ? " · " + bridgeError : exitCode == 0 ? "" : " · 오류 코드 " + exitCode);
+        }
+        else if (bridgeStopping != null && bridgeStopping.ElapsedMilliseconds > 800)
+        {
+            try { bridge.Kill(); }
+            catch (InvalidOperationException) { }
+            catch (System.ComponentModel.Win32Exception error) { f1Status.Text = error.Message; }
+        }
+    }
+
+    private void ShowBridgeMessage(string message)
+    {
+        if (message == "READY" || message == "WAIT")
+            f1Status.Text = "F1 텔레메트리 대기 중";
+        else if (message.StartsWith("SPEED ", StringComparison.Ordinal))
+            f1Status.Text = "F1 수신 중 · " + message.Substring(6) + " km/h";
+        else if (message.StartsWith("RANGE ", StringComparison.Ordinal))
+            f1Status.Text = "F1 수신 중 · " + message.Substring(6) + " km/h · 재생 범위 밖";
+        else if (message.StartsWith("ERROR ", StringComparison.Ordinal))
+            f1Status.Text = "F1 연결 오류 · " + message.Substring(6);
+    }
+
+    private void FinishBridge()
+    {
+        f1Timer.Stop();
+        bridge.Dispose();
+        bridge = null;
+        bridgeMessages = null;
+        bridgeStopping = null;
+        f1Toggle.Text = "F1 연결 시작";
+        f1Toggle.Enabled = true;
+        f1Sensor.Enabled = true;
+        SetManualPlaybackEnabled(true);
+    }
+
+    private void CloseBridge()
+    {
+        if (bridge == null) return;
+        RequestBridgeStop();
+        try
+        {
+            if (!bridge.WaitForExit(800)) bridge.Kill();
+        }
+        catch (InvalidOperationException) { }
+        catch (System.ComponentModel.Win32Exception error) { f1Status.Text = error.Message; }
+        finally { FinishBridge(); }
     }
 
     private void StopPlayback()
     {
         try
         {
+            if (bridge != null)
+            {
+                RequestBridgeStop();
+                return;
+            }
             PlaySound(null, IntPtr.Zero, 0);
             status.Text = "재생을 정지했습니다.";
         }
