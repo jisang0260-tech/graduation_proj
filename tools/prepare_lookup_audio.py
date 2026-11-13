@@ -13,6 +13,12 @@ def read_rows(path):
         return list(csv.DictReader(stream))
 
 
+def write_wav(destination, rate, samples):
+    with wave.open(str(destination), 'wb') as wav:
+        wav.setparams((1, 2, rate, 0, 'NONE', 'not compressed'))
+        wav.writeframes(struct.pack(f'<{len(samples)}h', *samples))
+
+
 def save_clip(source, destination, start, end):
     with wave.open(str(source), 'rb') as wav:
         if (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) != (1, 2, 48000):
@@ -29,9 +35,26 @@ def save_clip(source, destination, start, end):
         gain = 0.5 - 0.5 * math.cos(math.pi * index / (fade_frames - 1)) if fade_frames > 1 else 0
         samples[index] = round(samples[index] * gain)
         samples[-1-index] = round(samples[-1-index] * gain)
-    with wave.open(str(destination), 'wb') as wav:
-        wav.setparams((1, 2, rate, 0, 'NONE', 'not compressed'))
-        wav.writeframes(struct.pack(f'<{len(samples)}h', *samples))
+    write_wav(destination, rate, samples)
+    return samples, rate
+
+
+def speaker_preview(samples, rate):
+    """Put the measured vibration's changing RMS on a 440 Hz carrier."""
+    decay = math.exp(-1 / (0.015 * rate))
+    power = 0.0
+    envelope = []
+    for sample in samples:
+        power = decay * power + (1 - decay) * sample**2
+        envelope.append(math.sqrt(power))
+    peak = max(envelope)
+    if peak == 0:
+        return samples
+    carrier_step = math.tau * 440 / rate
+    fade_frames = round(rate * 0.03)
+    return [round(9000 * level / peak * math.sin(i * carrier_step)
+                  * min(1, i / fade_frames, (len(samples) - 1 - i) / fade_frames))
+            for i, level in enumerate(envelope)]
 
 
 def prepare(lookup_dir, wav_dir, output_dir):
@@ -56,7 +79,8 @@ def prepare(lookup_dir, wav_dir, output_dir):
         start, end = (float(window[key]) for key in ('csv_window_start_s', 'csv_window_end_s'))
         source = wav_dir / f'{recording}_sensor3_seat.wav'
         name = f'seat_{lower:02d}_{upper:02d}_kmh.wav'
-        save_clip(source, output_dir / name, start, end)
+        samples, rate = save_clip(source, output_dir / name, start, end)
+        write_wav(output_dir / f'preview_{name}', rate, speaker_preview(samples, rate))
         manifest.append((str(lower), str(upper), name, recording, window_id,
                          f'{start:.3f}', f'{end:.3f}', str(count)))
     if not manifest:
