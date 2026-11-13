@@ -1,11 +1,11 @@
 @echo off
 setlocal
 if "%~2"=="" (
-  echo Usage: BuildLookupAudioPlayer.cmd LOOKUP_DIRECTORY SEAT_WAV_DIRECTORY
+  echo Usage: BuildLookupAudioPlayer.cmd LOOKUP_DIRECTORY CONVERTED_CSV_DIRECTORY
   exit /b 2
 )
 set "LOOKUP_SOURCE=%~f1"
-set "SEAT_WAV_SOURCE=%~f2"
+set "CONVERTED_CSV_SOURCE=%~f2"
 pushd "%~dp0"
 set "LOOKUP_CSC=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 if not exist "%LOOKUP_CSC%" set "LOOKUP_CSC=%WINDIR%\Microsoft.NET\Framework\v4.0.30319\csc.exe"
@@ -20,7 +20,9 @@ if errorlevel 1 (
   popd
   exit /b 1
 )
-python tools\prepare_lookup_audio.py "%LOOKUP_SOURCE%" "%SEAT_WAV_SOURCE%" "dist\SpeedHaptics\clips"
+set "LOOKUP_PYTHON=python"
+if exist ".venv\Scripts\python.exe" set "LOOKUP_PYTHON=.venv\Scripts\python.exe"
+"%LOOKUP_PYTHON%" tools\prepare_lookup_audio.py "%LOOKUP_SOURCE%" "%CONVERTED_CSV_SOURCE%" "dist\SpeedHaptics\clips"
 if errorlevel 1 (
   popd
   exit /b 1

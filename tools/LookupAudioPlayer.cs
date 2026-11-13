@@ -6,33 +6,24 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
-internal sealed class SeatClip
+internal sealed class LookupClip
 {
     public readonly int Lower;
     public readonly int Upper;
-    public readonly string FilePath;
-    public readonly string Recording;
-    public readonly string Window;
-    public readonly string Start;
-    public readonly string End;
-    public readonly string Count;
+    public readonly string[] Files;
+    public static readonly string[] ChannelIds = { "handle_left", "handle_right", "seat" };
     public readonly bool EstimatedSpeed;
 
-    public SeatClip(string[] fields, string directory)
+    public LookupClip(string[] fields, string directory)
     {
         Lower = int.Parse(fields[0], CultureInfo.InvariantCulture);
         Upper = int.Parse(fields[1], CultureInfo.InvariantCulture);
         if (Lower < 0 || Upper <= Lower || fields[2] != Path.GetFileName(fields[2]))
             throw new InvalidDataException("오디오 목록 형식이 올바르지 않습니다.");
-        FilePath = Path.Combine(directory, fields[2]);
-        Recording = fields[3];
-        Window = fields[4];
-        Start = fields[5];
-        End = fields[6];
-        Count = fields[7];
-        if (fields.Length == 9 && fields[8] != "strict" && fields[8] != "estimated_speed")
+        Files = Array.ConvertAll(ChannelIds, id => Path.Combine(directory, id + "_" + fields[2] + ".wav"));
+        if (fields[8] != "strict" && fields[8] != "estimated_speed")
             throw new InvalidDataException("속도 판독 표시가 올바르지 않습니다.");
-        EstimatedSpeed = fields.Length == 9 && fields[8] == "estimated_speed";
+        EstimatedSpeed = fields[8] == "estimated_speed";
     }
 
     public string Range { get { return string.Format("{0} 이상 {1} 미만 km/h", Lower, Upper); } }
@@ -40,33 +31,25 @@ internal sealed class SeatClip
 
 internal sealed class LookupAudioPlayer : Form
 {
-    private readonly List<SeatClip> clips;
+    private readonly List<LookupClip> clips;
     private readonly NumericUpDown speed = new NumericUpDown();
     private readonly Label status = new Label();
-    private const uint PlayAsync = 0x0001;
-    private const uint NoDefault = 0x0002;
-    private const uint FileName = 0x00020000;
-
+    private const uint PlayFlags = 0x00020003; // Filename, no system fallback, asynchronous.
     [DllImport("winmm.dll", EntryPoint = "PlaySoundW", ExactSpelling = true, CharSet = CharSet.Unicode)]
     private static extern bool PlaySound(string path, IntPtr module, uint flags);
 
-    private static bool PlayWav(string path)
-    {
-        return PlaySound(path, IntPtr.Zero, FileName | NoDefault | PlayAsync);
-    }
-
-    private static List<SeatClip> ReadClips()
+    private static List<LookupClip> ReadClips()
     {
         string directory = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "clips");
-        var result = new List<SeatClip>();
+        var result = new List<LookupClip>();
         int previousUpper = 0;
         foreach (string line in File.ReadAllLines(Path.Combine(directory, "clips.tsv")))
         {
             string[] fields = line.Split('\t');
-            if (fields.Length != 8 && fields.Length != 9)
+            if (fields.Length != 9)
                 throw new InvalidDataException("오디오 목록 형식이 올바르지 않습니다.");
-            var clip = new SeatClip(fields, directory);
-            if (clip.Lower < previousUpper || !File.Exists(clip.FilePath))
+            var clip = new LookupClip(fields, directory);
+            if (clip.Lower < previousUpper || Array.Exists(clip.Files, path => !File.Exists(path)))
                 throw new InvalidDataException("오디오 목록과 WAV 파일을 확인하세요.");
             result.Add(clip);
             previousUpper = clip.Upper;
@@ -75,32 +58,30 @@ internal sealed class LookupAudioPlayer : Form
         return result;
     }
 
-    private static SeatClip SelectClip(List<SeatClip> bank, decimal speedKmh)
+    private static LookupClip SelectClip(List<LookupClip> bank, decimal speedKmh)
     {
         return bank.Find(clip => clip.Lower <= speedKmh && speedKmh < clip.Upper);
     }
 
-    private LookupAudioPlayer(List<SeatClip> bank)
+    private LookupAudioPlayer(List<LookupClip> bank)
     {
         clips = bank;
         Text = "속도별 진동 재생";
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(568, 324);
-        MinimumSize = new Size(584, 363);
+        ClientSize = new Size(640, 255);
+        MinimumSize = new Size(656, 294);
         Font = new Font("Malgun Gothic", 10);
         BackColor = Color.FromArgb(242, 246, 250);
         ForeColor = Color.FromArgb(25, 43, 62);
         AutoScaleMode = AutoScaleMode.Dpi;
 
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(24, 18, 24, 18), RowCount = 5, ColumnCount = 1 };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(20, 14, 20, 14), RowCount = 4, ColumnCount = 1 };
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 65));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 86));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         var heading = new Label { Text = "속도별 진동 재생", Font = new Font(Font.FontFamily, 19, FontStyle.Bold), AutoSize = true };
         layout.Controls.Add(heading, 0, 0);
-        layout.Controls.Add(new Label { Text = "11월 12일 실측 · 시트 뒤 센서 · 1초 WAV", AutoSize = true }, 0, 1);
 
         var controls = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = new Padding(0) };
         controls.Controls.Add(new Label { Text = "속도", AutoSize = true, Margin = new Padding(3, 12, 4, 0) });
@@ -112,42 +93,62 @@ internal sealed class LookupAudioPlayer : Form
         speed.AccessibleName = "속도 km/h";
         controls.Controls.Add(speed);
         controls.Controls.Add(new Label { Text = "km/h", AutoSize = true, Margin = new Padding(3, 12, 12, 0) });
-        var play = new Button { Text = "셰이커 재생", Width = 104, Height = 36, BackColor = Color.FromArgb(21, 74, 115), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
         var stop = new Button { Text = "정지", Width = 60, Height = 36 };
-        var save = new Button { Text = "WAV 저장", Width = 104, Height = 36 };
-        play.Click += delegate { Perform(true); };
         stop.Click += delegate { StopPlayback(); };
-        save.Click += delegate { Perform(false); };
-        controls.Controls.Add(play);
         controls.Controls.Add(stop);
-        controls.Controls.Add(save);
-        layout.Controls.Add(controls, 0, 2);
-        AcceptButton = play;
+        layout.Controls.Add(controls, 0, 1);
 
-        var ranges = new Label { AutoSize = false, Dock = DockStyle.Fill, Padding = new Padding(3, 5, 0, 0) };
-        ranges.Text = "재생 가능 구간 (km/h, 오른쪽 값 제외)\n" +
-            string.Join("   ", clips.ConvertAll(clip => string.Format("{0}–{1}", clip.Lower, clip.Upper)).ToArray());
-        layout.Controls.Add(ranges, 0, 3);
-        status.Text = "속도를 입력한 뒤 셰이커 재생 또는 WAV 저장을 누르세요.\n재생은 Windows 기본 오디오 장치로 출력합니다.";
+        var channels = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 1, ColumnCount = 3, Margin = new Padding(0, 0, 0, 8) };
+        string[] locations = { "핸들 왼쪽", "핸들 오른쪽", "시트 뒤" };
+        for (int i = 0; i < locations.Length; i++)
+        {
+            int sensor = i;
+            channels.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / locations.Length));
+            var channel = new TableLayoutPanel {
+                Dock = DockStyle.Fill, BackColor = Color.White, RowCount = 2, ColumnCount = 1,
+                Margin = new Padding(3, 0, 3, 0), Padding = new Padding(10, 6, 10, 6)
+            };
+            channel.RowStyles.Add(new RowStyle(SizeType.Absolute, 25));
+            channel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            channel.Controls.Add(new Label { Text = locations[i], Font = new Font(Font, FontStyle.Bold), AutoSize = true }, 0, 0);
+            var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = new Padding(0) };
+            var play = new Button { Text = "재생", Width = 57, Height = 31, BackColor = Color.FromArgb(21, 74, 115), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
+            var save = new Button { Text = "WAV 저장", Width = 88, Height = 31 };
+            play.AccessibleName = locations[i] + " 재생";
+            save.AccessibleName = locations[i] + " WAV 저장";
+            play.Click += delegate { Perform(sensor, locations[sensor], true); };
+            save.Click += delegate { Perform(sensor, locations[sensor], false); };
+            actions.Controls.Add(play);
+            actions.Controls.Add(save);
+            channel.Controls.Add(actions, 0, 1);
+            channels.Controls.Add(channel, i, 0);
+        }
+        layout.Controls.Add(channels, 0, 2);
         status.Dock = DockStyle.Fill;
-        status.Padding = new Padding(10, 8, 8, 4);
-        status.BackColor = Color.White;
-        layout.Controls.Add(status, 0, 4);
+        status.Padding = new Padding(4, 4, 0, 0);
+        layout.Controls.Add(status, 0, 3);
         Controls.Add(layout);
         Shown += delegate { speed.Focus(); speed.Select(0, speed.Text.Length); };
-        FormClosed += delegate { StopPlayback(); };
+        FormClosed += delegate { PlaySound(null, IntPtr.Zero, 0); };
     }
 
     private void StopPlayback()
     {
-        PlaySound(null, IntPtr.Zero, 0);
+        try
+        {
+            PlaySound(null, IntPtr.Zero, 0);
+            status.Text = "재생을 정지했습니다.";
+        }
+        catch (Exception error)
+        {
+            status.Text = error.Message;
+        }
     }
 
-    private void Perform(bool play)
+    private void Perform(int sensor, string location, bool play)
     {
         try
         {
-            StopPlayback();
             decimal entered;
             if (!decimal.TryParse(speed.Text, NumberStyles.Number, CultureInfo.CurrentCulture, out entered)
                 || entered < 0 || entered > speed.Maximum)
@@ -155,29 +156,29 @@ internal sealed class LookupAudioPlayer : Form
                 status.Text = "0 이상의 속도를 숫자로 입력하세요.";
                 return;
             }
-            SeatClip clip = SelectClip(clips, entered);
+            LookupClip clip = SelectClip(clips, entered);
             if (clip == null)
             {
                 status.Text = "이 속도 구간에 재생할 실측 샘플이 없습니다.";
                 return;
             }
-            string selection = clip.EstimatedSpeed ? "속도 경계가 불확실한 실측 후보" : "실측 표본";
-            status.Text = string.Format("{0} · {1} {2}개 중 대표\n기록 {3} · {4}–{5}초", clip.Range, selection, clip.Count, clip.Recording, clip.Start, clip.End);
+            string path = clip.Files[sensor];
+            string description = location + " · " + clip.Range + (clip.EstimatedSpeed ? " (추정)" : "");
             if (play)
             {
-                if (!PlayWav(clip.FilePath))
+                if (!PlaySound(path, IntPtr.Zero, PlayFlags))
                     throw new InvalidOperationException("Windows에서 오디오 재생을 시작하지 못했습니다. 출력 장치를 확인하세요.");
-                status.Text += "\n셰이커용 저주파 재생 · 1초";
+                status.Text = description + " · 1초 재생";
                 return;
             }
             using (var dialog = new SaveFileDialog())
             {
                 dialog.Filter = "WAV 파일 (*.wav)|*.wav";
-                dialog.FileName = Path.GetFileName(clip.FilePath);
+                dialog.FileName = Path.GetFileName(path);
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
-                if (!string.Equals(Path.GetFullPath(dialog.FileName), clip.FilePath, StringComparison.OrdinalIgnoreCase))
-                    File.Copy(clip.FilePath, dialog.FileName, true);
-                status.Text += "\nWAV 저장 완료";
+                if (!string.Equals(Path.GetFullPath(dialog.FileName), path, StringComparison.OrdinalIgnoreCase))
+                    File.Copy(path, dialog.FileName, true);
+                status.Text = description + " · WAV 저장 완료";
             }
         }
         catch (Exception error)
@@ -191,15 +192,17 @@ internal sealed class LookupAudioPlayer : Form
     {
         try
         {
-            List<SeatClip> bank = ReadClips();
-            if (args.Length == 3 && args[0] == "--export")
+            List<LookupClip> bank = ReadClips();
+            if ((args.Length == 3 || args.Length == 4) && args[0] == "--export")
             {
                 decimal value;
                 if (!decimal.TryParse(args[1], NumberStyles.Number, CultureInfo.InvariantCulture, out value) || value < 0)
                     return 2;
-                SeatClip clip = SelectClip(bank, value);
+                LookupClip clip = SelectClip(bank, value);
                 if (clip == null) return 3;
-                File.Copy(clip.FilePath, args[2]);
+                int sensor = args.Length == 4 ? Array.IndexOf(LookupClip.ChannelIds, args[3]) : 2;
+                if (sensor < 0) return 2;
+                File.Copy(clip.Files[sensor], args[2]);
                 return 0;
             }
             if (args.Length != 0) return 2;
