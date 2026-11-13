@@ -32,7 +32,6 @@ internal sealed class SeatClip
     }
 
     public string Range { get { return string.Format("{0} 이상 {1} 미만 km/h", Lower, Upper); } }
-    public string PreviewPath { get { return Path.Combine(Path.GetDirectoryName(FilePath), "preview_" + Path.GetFileName(FilePath)); } }
 }
 
 internal sealed class LookupAudioPlayer : Form
@@ -40,8 +39,6 @@ internal sealed class LookupAudioPlayer : Form
     private readonly List<SeatClip> clips;
     private readonly NumericUpDown speed = new NumericUpDown();
     private readonly Label status = new Label();
-    private enum Action { Preview, Shaker, Save }
-
     private const uint PlayAsync = 0x0001;
     private const uint NoDefault = 0x0002;
     private const uint FileName = 0x00020000;
@@ -64,7 +61,7 @@ internal sealed class LookupAudioPlayer : Form
             string[] fields = line.Split('\t');
             if (fields.Length != 8) throw new InvalidDataException("오디오 목록 형식이 올바르지 않습니다.");
             var clip = new SeatClip(fields, directory);
-            if (clip.Lower < previousUpper || !File.Exists(clip.FilePath) || !File.Exists(clip.PreviewPath))
+            if (clip.Lower < previousUpper || !File.Exists(clip.FilePath))
                 throw new InvalidDataException("오디오 목록과 WAV 파일을 확인하세요.");
             result.Add(clip);
             previousUpper = clip.Upper;
@@ -83,8 +80,8 @@ internal sealed class LookupAudioPlayer : Form
         clips = bank;
         Text = "속도별 진동 재생";
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(628, 324);
-        MinimumSize = new Size(644, 363);
+        ClientSize = new Size(568, 324);
+        MinimumSize = new Size(584, 363);
         Font = new Font("Malgun Gothic", 10);
         BackColor = Color.FromArgb(242, 246, 250);
         ForeColor = Color.FromArgb(25, 43, 62);
@@ -110,16 +107,13 @@ internal sealed class LookupAudioPlayer : Form
         speed.AccessibleName = "속도 km/h";
         controls.Controls.Add(speed);
         controls.Controls.Add(new Label { Text = "km/h", AutoSize = true, Margin = new Padding(3, 12, 12, 0) });
-        var play = new Button { Text = "스피커 미리듣기", Width = 126, Height = 36, BackColor = Color.FromArgb(21, 74, 115), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
-        var shaker = new Button { Text = "셰이커 재생", Width = 104, Height = 36 };
+        var play = new Button { Text = "셰이커 재생", Width = 104, Height = 36, BackColor = Color.FromArgb(21, 74, 115), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
         var stop = new Button { Text = "정지", Width = 60, Height = 36 };
         var save = new Button { Text = "WAV 저장", Width = 104, Height = 36 };
-        play.Click += delegate { Perform(Action.Preview); };
-        shaker.Click += delegate { Perform(Action.Shaker); };
+        play.Click += delegate { Perform(true); };
         stop.Click += delegate { StopPlayback(); };
-        save.Click += delegate { Perform(Action.Save); };
+        save.Click += delegate { Perform(false); };
         controls.Controls.Add(play);
-        controls.Controls.Add(shaker);
         controls.Controls.Add(stop);
         controls.Controls.Add(save);
         layout.Controls.Add(controls, 0, 2);
@@ -129,7 +123,7 @@ internal sealed class LookupAudioPlayer : Form
         ranges.Text = "재생 가능 구간 (km/h, 오른쪽 값 제외)\n" +
             string.Join("   ", clips.ConvertAll(clip => string.Format("{0}–{1}", clip.Lower, clip.Upper)).ToArray());
         layout.Controls.Add(ranges, 0, 3);
-        status.Text = "노트북 스피커로 확인하려면 스피커 미리듣기를 누르세요.\nWAV 저장은 셰이커 재생용 파형을 저장합니다.";
+        status.Text = "속도를 입력한 뒤 셰이커 재생 또는 WAV 저장을 누르세요.\n재생은 Windows 기본 오디오 장치로 출력합니다.";
         status.Dock = DockStyle.Fill;
         status.Padding = new Padding(10, 8, 8, 4);
         status.BackColor = Color.White;
@@ -144,7 +138,7 @@ internal sealed class LookupAudioPlayer : Form
         PlaySound(null, IntPtr.Zero, 0);
     }
 
-    private void Perform(Action action)
+    private void Perform(bool play)
     {
         try
         {
@@ -163,12 +157,11 @@ internal sealed class LookupAudioPlayer : Form
                 return;
             }
             status.Text = string.Format("{0} · 표본 {1}개 중 대표 구간\n기록 {2} · {3}–{4}초", clip.Range, clip.Count, clip.Recording, clip.Start, clip.End);
-            if (action != Action.Save)
+            if (play)
             {
-                bool preview = action == Action.Preview;
-                if (!PlayWav(preview ? clip.PreviewPath : clip.FilePath))
+                if (!PlayWav(clip.FilePath))
                     throw new InvalidOperationException("Windows에서 오디오 재생을 시작하지 못했습니다. 출력 장치를 확인하세요.");
-                status.Text += preview ? "\n스피커 확인용 소리 · 1초" : "\n셰이커용 저주파 재생 · 1초";
+                status.Text += "\n셰이커용 저주파 재생 · 1초";
                 return;
             }
             using (var dialog = new SaveFileDialog())
