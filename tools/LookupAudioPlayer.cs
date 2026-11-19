@@ -155,14 +155,14 @@ internal sealed class LookupAudioPlayer : Form
         panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
         panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         var controls = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = new Padding(0) };
-        controls.Controls.Add(new Label { Text = "F1 UDP", AutoSize = true, Font = new Font(Font, FontStyle.Bold), Margin = new Padding(3, 9, 8, 0) });
+        controls.Controls.Add(new Label { Text = "FH5 UDP", AutoSize = true, Font = new Font(Font, FontStyle.Bold), Margin = new Padding(3, 9, 8, 0) });
         f1Sensor.DropDownStyle = ComboBoxStyle.DropDownList;
         f1Sensor.Items.AddRange(Locations);
         f1Sensor.SelectedIndex = 2;
         f1Sensor.Width = 142;
         f1Sensor.Margin = new Padding(0, 6, 6, 0);
-        f1Sensor.AccessibleName = "F1 재생 센서";
-        f1Toggle.Text = "F1 연결 시작";
+        f1Sensor.AccessibleName = "FH5 재생 센서";
+        f1Toggle.Text = "FH5 연결 시작";
         f1Toggle.Width = 118;
         f1Toggle.Height = 31;
         f1Toggle.Click += delegate {
@@ -172,7 +172,7 @@ internal sealed class LookupAudioPlayer : Form
         controls.Controls.Add(f1Sensor);
         controls.Controls.Add(f1Toggle);
         f1Status.Dock = DockStyle.Fill;
-        f1Status.Text = "게임의 UDP를 켠 뒤 연결하세요.";
+        f1Status.Text = "Forza Horizon 5의 Data Out(127.0.0.1:5300)을 켠 뒤 연결하세요.";
         f1Status.Margin = new Padding(3, 0, 0, 0);
         panel.Controls.Add(controls, 0, 0);
         panel.Controls.Add(f1Status, 0, 1);
@@ -186,7 +186,7 @@ internal sealed class LookupAudioPlayer : Form
         string executable = Path.Combine(directory, "SpeedHapticsBridge.exe");
         if (!File.Exists(executable))
         {
-            f1Status.Text = "F1 연결 파일 SpeedHapticsBridge.exe를 찾을 수 없습니다.";
+            f1Status.Text = "FH5 연결 파일 SpeedHapticsBridge.exe를 찾을 수 없습니다.";
             return;
         }
 
@@ -220,17 +220,17 @@ internal sealed class LookupAudioPlayer : Form
             bridgeError = null;
             child.BeginOutputReadLine();
             child.BeginErrorReadLine();
-            f1Toggle.Text = "F1 연결 종료";
+            f1Toggle.Text = "FH5 연결 종료";
             f1Sensor.Enabled = false;
             SetManualPlaybackEnabled(false);
-            f1Status.Text = "F1 UDP 연결을 시작하는 중입니다.";
+            f1Status.Text = "FH5 UDP 연결을 시작하는 중입니다.";
             f1Timer.Start();
         }
         catch (Exception error)
         {
             if (bridge == child) CloseBridge();
             else child.Dispose();
-            f1Status.Text = "F1 연결 실패 · " + error.Message;
+            f1Status.Text = "FH5 연결 실패 · " + error.Message;
         }
     }
 
@@ -244,7 +244,7 @@ internal sealed class LookupAudioPlayer : Form
         if (bridgeStopping != null) return;
         bridgeStopping = Stopwatch.StartNew();
         f1Toggle.Enabled = false;
-        f1Status.Text = "F1 연결을 종료하는 중입니다.";
+        f1Status.Text = "FH5 연결을 종료하는 중입니다.";
         try
         {
             if (!bridge.HasExited)
@@ -273,8 +273,8 @@ internal sealed class LookupAudioPlayer : Form
             bool requested = bridgeStopping != null;
             int exitCode = bridge.ExitCode;
             FinishBridge();
-            f1Status.Text = requested ? "F1 연결을 종료했습니다." :
-                "F1 연결이 종료됐습니다." + (bridgeError != null ? " · " + bridgeError : exitCode == 0 ? "" : " · 오류 코드 " + exitCode);
+            f1Status.Text = requested ? "FH5 연결을 종료했습니다." :
+                "FH5 연결이 종료됐습니다." + (bridgeError != null ? " · " + bridgeError : exitCode == 0 ? "" : " · 오류 코드 " + exitCode);
         }
         else if (bridgeStopping != null && bridgeStopping.ElapsedMilliseconds > 800)
         {
@@ -287,13 +287,13 @@ internal sealed class LookupAudioPlayer : Form
     private void ShowBridgeMessage(string message)
     {
         if (message == "READY" || message == "WAIT")
-            f1Status.Text = "F1 텔레메트리 대기 중";
+            f1Status.Text = "FH5 텔레메트리 대기 중";
         else if (message.StartsWith("SPEED ", StringComparison.Ordinal))
-            f1Status.Text = "F1 수신 중 · " + message.Substring(6) + " km/h";
+            f1Status.Text = "FH5 수신 중 · " + message.Substring(6) + " km/h";
         else if (message.StartsWith("RANGE ", StringComparison.Ordinal))
-            f1Status.Text = "F1 수신 중 · " + message.Substring(6) + " km/h · 재생 범위 밖";
+            f1Status.Text = "FH5 수신 중 · " + message.Substring(6) + " km/h · 재생 범위 밖";
         else if (message.StartsWith("ERROR ", StringComparison.Ordinal))
-            f1Status.Text = "F1 연결 오류 · " + message.Substring(6);
+            f1Status.Text = "FH5 연결 오류 · " + message.Substring(6);
     }
 
     private void FinishBridge()
@@ -303,7 +303,7 @@ internal sealed class LookupAudioPlayer : Form
         bridge = null;
         bridgeMessages = null;
         bridgeStopping = null;
-        f1Toggle.Text = "F1 연결 시작";
+        f1Toggle.Text = "FH5 연결 시작";
         f1Toggle.Enabled = true;
         f1Sensor.Enabled = true;
         SetManualPlaybackEnabled(true);

@@ -11,7 +11,7 @@ flowchart LR
     C --> D[전처리와 고정 길이 윈도]
     D --> E[속도별 대표 실측 파형 학습]
     E --> F[WAV 파일 또는 오디오 출력]
-    G[F1 UDP 속도·RPM] --> E
+    G[Forza Horizon 5 UDP 속도·RPM] --> E
 ```
 
 첫 기준 모델은 **속도별 실측 파형 템플릿 모델**입니다. 각 센서·속도 그룹에서 진동 특징의 중심에 가까운 실제 학습 윈도를 대표 파형으로 저장합니다. 실행 시 입력 속도에 가까운 그룹의 파형을 선택합니다. 임의의 사인파로 대체하지 않습니다. 신경망이나 생성 모델은 아직 구현하지 않았습니다.
@@ -102,23 +102,22 @@ python -m hapticlab listen --model models/speed_bank.npz --sink audio --audio-de
 
 장치 번호 3은 예시이며 실제 베이스 셰이커용 오디오 장치를 명시해야 합니다. 이 코드를 작성할 때 실제 앰프·진동기의 출력 응답은 검증하지 않았습니다. 디지털 gain과 실제 증폭기 볼륨·물리 진동 크기는 별도입니다.
 
-## F1 UDP 입력
+## Forza Horizon 5 UDP 입력
 
-파서는 **UDP Format 2025와 2026의 Car Telemetry packet ID 6, version 1**을 지원합니다. 플레이어 차량의 speed(km/h), RPM, throttle, brake, steer, gear를 읽습니다. 다른 차량의 값을 잘못 읽지 않도록 플레이어 인덱스와 길이를 검사합니다. 중복·역순 패킷은 신선한 데이터로 취급하지 않고, 0.5초 동안 유효 telemetry가 없으면 출력이 무음으로 전환됩니다.
+파서는 **Forza Horizon 5 Data Out (Dash, 324바이트 little-endian)** 형식을 지원합니다. `IsRaceOn`(0), `TimestampMS`(4), `EngineMaxRpm`(8), `EngineIdleRpm`(12), `CurrentEngineRpm`(16), `Speed`(256, m/s → km/h 환산), `Accel`(315), `Brake`(316), `Gear`(319), `Steer`(320)을 읽습니다. Sled(232B)나 Forza Motorsport(311B/331B) 등 길이가 다른 패킷은 거부합니다. 메뉴·일시정지(`IsRaceOn=0`) 패킷을 받으면 즉시 무음으로 전환하고, 중복·역순 `TimestampMS`는 무시하며, 0.5초 동안 유효 telemetry가 없으면 출력이 무음으로 전환됩니다.
 
-기본 리슨 주소는 같은 PC의 `127.0.0.1:20777`입니다. 먼저 장치 출력 없이 수신을 확인합니다.
+게임 내 **설정(Settings) → HUD 및 게임플레이(HUD and Gameplay)**에서 **Data Out: 켜기(On)**, **Data Out IP Address: `127.0.0.1`**, **Data Out IP Port: `5300`**으로 설정합니다. 먼저 장치 출력 없이 수신을 확인합니다.
 
 ```powershell
 python -m hapticlab listen --model models/speed_bank.npz --sink none --seconds 30
 python -m hapticlab listen --model models/speed_bank.npz --sink wav --wav exports/udp_capture.wav --seconds 30
 ```
 
-두 형식은 EA 명세에 맞춘 로컬 UDP 패킷으로 검사했습니다. 실제 F1 게임과 연결한 수신·출력 검증이 추가로 필요합니다. 속도 라벨 없이 영상에서 구분한 동작으로 시작하려면 [동작별 스펙트럼 모델](event_haptics.md)을 사용하세요.
+로컬 UDP 324바이트 패킷으로 파싱·일시정지·타임아웃 무음을 검사했습니다. 실제 Forza Horizon 5 게임과 연결한 수신·출력 검증이 추가로 필요합니다. 속도 라벨 없이 영상에서 구분한 동작으로 시작하려면 [동작별 스펙트럼 모델](event_haptics.md)을 사용하세요.
 
-확인한 1차 자료:
+참고 자료:
 
-- [EA 공식 F1 25 / 2026 Season Pack UDP 안내](https://forums.ea.com/blog/f1-games-game-info-hub-en/ea-sports%E2%84%A2-f1%C2%AE25-2026-season-pack-udp-specification/12187347)
-- [EA F1 25 v3 UDP 명세](https://forums.ea.com/t5/s/tghpe58374/attachments/tghpe58374/f1-games-game-info-hub-en/61/4/Data%20Output%20from%20F1%2025%20v3.pdf), header 29바이트와 Car Telemetry 구조
+- Forza Horizon 5 Data Out (Dash 324B, little-endian) UDP 패킷 구조 (`IsRaceOn`, `TimestampMS`, `Speed` m/s @ offset 256, `Accel`/`Brake`/`Gear`/`Steer` @ offset 315–320)
 - [sounddevice 공식 문서](https://python-sounddevice.readthedocs.io/), 선택한 장치의 OutputStream 출력
 
 ## 구성과 검사
@@ -129,7 +128,7 @@ python -m hapticlab listen --model models/speed_bank.npz --sink wav --wav export
 | `recordings.py` | 기존 DFT321 CSV 읽기와 품질 검사 |
 | `dataset.py`, `features.py` | 전처리, 윈도와 진동 특징 |
 | `model.py` | 실측 파형 템플릿 학습·추론·평가 |
-| `telemetry.py`, `runtime.py` | F1 데이터 해석과 출력 연결 |
+| `telemetry.py`, `runtime.py` | Forza Horizon 5 UDP 해석과 출력 연결 |
 | `audio.py` | WAV와 선택한 오디오 장치 출력 |
 | `demo.py`, `tests/test_hapticlab.py` | 합성 전체 흐름과 회귀 검사 |
 

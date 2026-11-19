@@ -16,7 +16,14 @@ from hapticlab.cli import main
 from hapticlab.event_decoder import EventRenderer, decode_events
 from hapticlab.event_model import load_event_model
 from hapticlab.runtime import run_udp
-from hapticlab.telemetry import HEADER
+from hapticlab.telemetry import (
+    FH5_CONTROLS,
+    FH5_CONTROLS_OFFSET,
+    FH5_HEADER,
+    FH5_PACKET_SIZE,
+    FH5_SPEED,
+    FH5_SPEED_OFFSET,
+)
 
 
 class EventHapticsTests(unittest.TestCase):
@@ -93,14 +100,15 @@ class EventHapticsTests(unittest.TestCase):
             self.assertTrue(ready.wait(2))
             self.assertFalse(errors)
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
-                for frame, (fmt, player, count, stride, throttle, event) in enumerate([
-                    (2025, 21, 22, 60, 0.3, 'straight'),
-                    (2026, 23, 24, 59, 0.9, 'acceleration'),
+                for frame, (throttle, event) in enumerate([
+                    (0.3, 'straight'),
+                    (0.9, 'acceleration'),
                 ], 1):
-                    header = HEADER.pack(fmt, fmt % 100, 1, 0, 1, 6, 17, frame / 60, frame, frame, player, 255)
-                    body = bytearray(count * stride + 3)
-                    struct.pack_into('<HfffBbH', body, player * stride, 180, throttle, 0, 0, 0, 4, 8000)
-                    sender.sendto(header + body, address[0])
+                    packet = bytearray(FH5_PACKET_SIZE)
+                    FH5_HEADER.pack_into(packet, 0, 1, frame * 16, 9000.0, 900.0, 8000.0)
+                    FH5_SPEED.pack_into(packet, FH5_SPEED_OFFSET, 180.0 / 3.6)
+                    FH5_CONTROLS.pack_into(packet, FH5_CONTROLS_OFFSET, round(throttle * 255), 0, 4, 0)
+                    sender.sendto(packet, address[0])
                     self.assertTrue(active[event].wait(0.3), event)
                     time.sleep(0.04)
         finally:

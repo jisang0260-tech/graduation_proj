@@ -24,15 +24,37 @@ from hapticlab.model import evaluate_bank, fit_bank, load_bank
 from hapticlab.recordings import read_source
 from hapticlab.runtime import run_udp
 from hapticlab.schema import DatasetConfig, SpeedLabel
-from hapticlab.telemetry import HEADER, TelemetryState, UnsupportedFormat, parse_packet
+from hapticlab.telemetry import (
+    FH5_CONTROLS,
+    FH5_CONTROLS_OFFSET,
+    FH5_HEADER,
+    FH5_PACKET_FORMAT,
+    FH5_PACKET_SIZE,
+    FH5_SPEED,
+    FH5_SPEED_OFFSET,
+    TelemetryState,
+    UnsupportedFormat,
+    parse_packet,
+)
 
 
-def telemetry_packet(speed=20, frame=1, uid=17, player=21, fmt=2025):
-    header = HEADER.pack(fmt, fmt % 100, 1, 0, 1, 6, uid, frame / 60, frame, frame, player, 255)
-    count, stride = (24, 59) if fmt == 2026 else (22, 60)
-    body = bytearray(count * stride + 3)
-    struct.pack_into('<HfffBbH', body, player * stride, speed, 0.5, -0.1, 0.25, 0, 3, 5000)
-    return header + body
+def telemetry_packet(speed_kmh=20.0, timestamp_ms=100, is_race_on=1, rpm=5000.0,
+                     throttle=0.5, brake=0.25, gear=3, steer=-0.1, size=FH5_PACKET_SIZE):
+    packet = bytearray(size)
+    if size >= FH5_HEADER.size:
+        FH5_HEADER.pack_into(packet, 0, is_race_on, timestamp_ms, 8000.0, 900.0, rpm)
+    if size >= FH5_SPEED_OFFSET + FH5_SPEED.size:
+        FH5_SPEED.pack_into(packet, FH5_SPEED_OFFSET, speed_kmh / 3.6)
+    if size >= FH5_CONTROLS_OFFSET + FH5_CONTROLS.size:
+        FH5_CONTROLS.pack_into(
+            packet,
+            FH5_CONTROLS_OFFSET,
+            round(throttle * 255),
+            round(brake * 255),
+            gear,
+            round(steer * 127),
+        )
+    return bytes(packet)
 
 
 class FoundationTests(unittest.TestCase):
@@ -154,30 +176,44 @@ class FoundationTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             WavSink(path, 48000, 1)
 
-    def test_udp_matches_documented_player_offset_and_units(self):
-        sample = parse_packet(telemetry_packet(30))
-        self.assertEqual((sample.speed_kmh, sample.rpm, sample.player_index, sample.gear), (30, 5000, 21, 3))
-        self.assertAlmostEqual(sample.brake, 0.25)
-        sample26 = parse_packet(telemetry_packet(211, player=23, fmt=2026))
-        self.assertEqual((sample26.speed_kmh, sample26.player_index, sample26.packet_format), (211, 23, 2026))
-        self.assertAlmostEqual(sample26.steer, -0.1)
-        with self.assertRaises(UnsupportedFormat):
-            parse_packet(telemetry_packet(fmt=2024))
+    def test_udp_matches_documented_fh5_offsets_and_units(self):
+        sample = parse_packet(telemetry_packet(speed_kmh=36.0, timestamp_ms=1234, rpm=5000.0,
+                                               throttle=0.5, brake=0.25, gear=3, steer=-0.1))
+        self.assertAlmostEqual(sample.speed_kmh, 36.0, places=4)
+        self.assertAlmostEqual(sample.speed_mps, 10.0, places=4)
+        self.assertEqual((sample.rpm, sample.gear, sample.timestamp_ms, sample.is_race_on, sample.packet_format),
+                         (5000.0, 3, 1234, True, FH5_PACKET_FORMAT))
+        self.assertAlmostEqual(sample.throttle, 128 / 255.0, places=4)
+        self.assertAlmostEqual(sample.brake, 64 / 255.0, places=4)
+        self.assertAlmostEqual(sample.steer, -13 / 127.0, places=4)
+        for bad_size in (232, 311, 331, 1352, FH5_PACKET_SIZE - 1):
+            with self.assertRaises(UnsupportedFormat):
+                parse_packet(telemetry_packet(size=bad_size))
         with self.assertRaises(ValueError):
-            parse_packet(telemetry_packet()[:-1])
+            parse_packet(telemetry_packet(is_race_on=2))
+        with self.assertRaises(ValueError):
+            parse_packet(telemetry_packet(speed_kmh=float('nan')))
         with self.assertRaises(ValueError):
             parse_packet(b'bad')
 
-    def test_telemetry_stale_duplicate_order_and_new_session(self):
+    def test_telemetry_stale_duplicate_order_pause_and_restart(self):
         now = [1.0]
         state = TelemetryState(0.5, lambda: now[0])
-        self.assertTrue(state.ingest(telemetry_packet(frame=10)))
+        self.assertTrue(state.ingest(telemetry_packet(timestamp_ms=1000)))
         now[0] += 0.3
-        self.assertFalse(state.ingest(telemetry_packet(frame=10)))
-        self.assertFalse(state.ingest(telemetry_packet(frame=9)))
-        now[0] += 0.3
+        self.assertFalse(state.ingest(telemetry_packet(timestamp_ms=1000)))
+        self.assertFalse(state.ingest(telemetry_packet(timestamp_ms=950)))
+        self.assertEqual(state.rejected, 2)
+        # Pausing in FH5 (IsRaceOn=0) immediately silences without counting as an error.
+        self.assertFalse(state.ingest(telemetry_packet(timestamp_ms=1050, is_race_on=0)))
         self.assertIsNone(state.current())
-        self.assertTrue(state.ingest(telemetry_packet(frame=1, uid=99)))
+        self.assertEqual((state.paused, state.rejected), (1, 2))
+        # Resuming or restarting after pause/timeout accepts a fresh timestamp.
+        self.assertTrue(state.ingest(telemetry_packet(timestamp_ms=1100, is_race_on=1)))
+        self.assertIsNotNone(state.current())
+        now[0] += 0.6
+        self.assertIsNone(state.current())
+        self.assertTrue(state.ingest(telemetry_packet(timestamp_ms=50, is_race_on=1)))
         self.assertIsNotNone(state.current())
 
     def test_actual_loopback_udp_drives_audio_and_then_silences(self):
@@ -211,7 +247,7 @@ class FoundationTests(unittest.TestCase):
         self.assertTrue(ready.wait(2))
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
             for frame in range(1, 8):
-                sender.sendto(telemetry_packet(20, frame), address[0])
+                sender.sendto(telemetry_packet(20.0, timestamp_ms=frame * 16), address[0])
                 time.sleep(0.01)
         worker.join(3)
         self.assertFalse(worker.is_alive())

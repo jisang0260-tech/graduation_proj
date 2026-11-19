@@ -3,10 +3,10 @@ import socket
 import threading
 import time
 
-from .telemetry import CAR_TELEMETRY_LAYOUTS, TelemetryState
+from .telemetry import FH5_PACKET_FORMAT, TelemetryState
 
 
-def run_udp(renderer, sink, host='127.0.0.1', port=20777, seconds=None, timeout_s=0.5, status=print):
+def run_udp(renderer, sink, host='127.0.0.1', port=5300, seconds=None, timeout_s=0.5, status=print):
     if not 0 <= port <= 65535 or (seconds is not None and seconds <= 0):
         raise ValueError('UDP 포트와 실행 시간을 확인하세요.')
     state = TelemetryState(timeout_s)
@@ -27,9 +27,9 @@ def run_udp(renderer, sink, host='127.0.0.1', port=20777, seconds=None, timeout_
                 except OSError:
                     break
 
-        worker = threading.Thread(target=receive, name='F1 UDP receiver', daemon=True)
+        worker = threading.Thread(target=receive, name='FH5 UDP receiver', daemon=True)
         worker.start()
-        status(json.dumps({'listening': sock.getsockname(), 'formats': list(CAR_TELEMETRY_LAYOUTS),
+        status(json.dumps({'listening': sock.getsockname(), 'format': FH5_PACKET_FORMAT,
                            'channels': renderer.sensors}, ensure_ascii=False))
         started = time.monotonic()
         last_status = started - 1
@@ -47,8 +47,8 @@ def run_udp(renderer, sink, host='127.0.0.1', port=20777, seconds=None, timeout_
                 status(json.dumps({'speed_kmh': sample.speed_kmh if sample else None,
                                    'format': sample.packet_format if sample else None,
                                    'rpm': sample.rpm if sample else None, 'condition': condition,
-                                   'accepted': state.accepted, 'rejected': state.rejected,
-                                   'last_error': state.last_error}, ensure_ascii=False))
+                                   'accepted': state.accepted, 'paused': state.paused,
+                                   'rejected': state.rejected, 'last_error': state.last_error}, ensure_ascii=False))
                 last_status = cycle
             # Relative sleeps accumulate Windows timer rounding and shorten WAVs.
             deadline = started + written / renderer.sample_rate

@@ -4,11 +4,13 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 
-internal sealed class F1Speed
+internal sealed class Fh5Speed
 {
+    private const int PacketSize = 324;
+    private const int SpeedOffset = 256;
+    private const float MaxSpeedMps = 250f;
     private bool seen;
-    private ulong session;
-    private uint frame;
+    private uint timestampMs;
     private long received;
     private int speed;
 
@@ -19,22 +21,25 @@ internal sealed class F1Speed
 
     public void Ingest(byte[] packet, int length, long now)
     {
-        // EA Car Telemetry, packet 6 v1. Both formats share a 29-byte header.
-        if (length < 29 || packet[6] != 6 || packet[5] != 1) return;
-        int format = BitConverter.ToUInt16(packet, 0);
-        int cars, stride, size;
-        if (format == 2025) { cars = 22; stride = 60; size = 1352; }
-        else if (format == 2026) { cars = 24; stride = 59; size = 1448; }
-        else return;
-        int player = packet[27];
-        if (length != size || player >= cars) return;
+        // Forza Horizon 5 "Data Out" (Dash) packet: 324 bytes, little-endian.
+        // 0: IsRaceOn (int32), 4: TimestampMS (uint32), 256: Speed in m/s (float32).
+        if (length != PacketSize) return;
+        int isRaceOn = BitConverter.ToInt32(packet, 0);
+        if (isRaceOn == 0)
+        {
+            seen = false;
+            return;
+        }
+        if (isRaceOn != 1) return;
 
-        ulong nextSession = BitConverter.ToUInt64(packet, 7);
-        uint nextFrame = BitConverter.ToUInt32(packet, 23);
-        if (Current(now) >= 0 && nextSession == session && unchecked((int)(nextFrame - frame)) <= 0) return;
-        session = nextSession;
-        frame = nextFrame;
-        speed = BitConverter.ToUInt16(packet, 29 + player * stride);
+        uint nextTimestamp = BitConverter.ToUInt32(packet, 4);
+        if (Current(now) >= 0 && unchecked((int)(nextTimestamp - timestampMs)) <= 0) return;
+
+        float speedMps = BitConverter.ToSingle(packet, SpeedOffset);
+        if (float.IsNaN(speedMps) || float.IsInfinity(speedMps) || Math.Abs(speedMps) > MaxSpeedMps) return;
+
+        timestampMs = nextTimestamp;
+        speed = (int)Math.Round(Math.Abs(speedMps) * 3.6, MidpointRounding.AwayFromZero);
         received = now;
         seen = true;
     }

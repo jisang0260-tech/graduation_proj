@@ -107,7 +107,7 @@ def make_parser():
     p.add_argument('--low-hz', type=float, default=5)
     p.add_argument('--high-hz', type=float, default=200)
     for command in ('render', 'listen'):
-        p = commands.add_parser(command, help='WAV 출력' if command == 'render' else 'F1 UDP 입력에서 햅틱 생성')
+        p = commands.add_parser(command, help='WAV 출력' if command == 'render' else 'Forza Horizon 5 UDP 입력에서 햅틱 생성')
         p.add_argument('--model', required=True)
         p.add_argument('--sensor', action='append', help='오디오 채널 순서대로 센서 지정')
         p.add_argument('--audio-rate', type=int, default=48000)
@@ -122,7 +122,7 @@ def make_parser():
         else:
             p.add_argument('--sink', choices=['none', 'wav', 'audio'], default='none')
             p.add_argument('--host', default='127.0.0.1')
-            p.add_argument('--port', type=int, default=20777)
+            p.add_argument('--port', type=int, default=5300)
             p.add_argument('--timeout-s', type=float, default=0.5)
             p.add_argument('--audio-device', type=int)
     commands.add_parser('devices', help='사용할 오디오 출력 장치 목록')

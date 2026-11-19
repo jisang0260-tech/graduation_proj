@@ -7,9 +7,9 @@ using System.Net.Sockets;
 using System.Text;
 using System.Threading;
 
-internal static class LookupF1Bridge
+internal static class LookupFh5Bridge
 {
-    private const int Port = 20777;
+    private const int Port = 5300;
 
     private static int Main(string[] args)
     {
@@ -25,7 +25,7 @@ internal static class LookupF1Bridge
             {
                 socket.ExclusiveAddressUse = true;
                 try { socket.Bind(new IPEndPoint(IPAddress.Loopback, Port)); }
-                catch (SocketException error) { throw new IOException("F1 UDP 포트 20777을 열지 못했습니다. " + error.Message); }
+                catch (SocketException error) { throw new IOException("Forza Horizon 5 UDP 포트 5300을 열지 못했습니다. " + error.Message); }
                 socket.Blocking = false;
                 var signal = new LookupBridgeSignal(args[1], args[3]);
                 var input = new Thread(delegate()
@@ -59,7 +59,7 @@ internal static class LookupF1Bridge
     {
         var packet = new byte[65536];
         var samples = new short[LookupBridgeAudio.BlockSize];
-        var telemetry = new F1Speed();
+        var telemetry = new Fh5Speed();
         var clock = Stopwatch.StartNew();
         int lastReported = int.MinValue;
         long nextReport = 0;
