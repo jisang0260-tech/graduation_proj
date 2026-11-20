@@ -12,6 +12,7 @@ from .dataset import build_dataset, load_dataset, save_dataset
 from .event_data import EVENTS, read_event_windows
 from .event_decoder import EventRenderer, decode_events
 from .event_model import fit_event_model, load_event_model, save_event_model
+from .fh5_recorder import default_output_path, record_fh5_udp
 from .manifest import read_manifest, write_manifest
 from .model import evaluate_bank, fit_bank, load_bank, save_bank
 from .runtime import run_udp
@@ -125,6 +126,13 @@ def make_parser():
             p.add_argument('--port', type=int, default=5300)
             p.add_argument('--timeout-s', type=float, default=0.5)
             p.add_argument('--audio-device', type=int)
+    p = commands.add_parser('record-fh5', help='Forza Horizon 5 UDP(324B) 지면/서스펜션 텔레메트리를 CSV로 저장')
+    p.add_argument('--out', help='저장할 CSV 경로 (미지정 시 captures/fh5_YYYYMMDD_HHMMSS.csv)')
+    p.add_argument('--host', default='0.0.0.0', help='수신 바인딩 IP (다른 PC 수신 시 기본 0.0.0.0)')
+    p.add_argument('--port', type=int, default=5300, help='FH5 Data Out UDP 포트 (기본 5300)')
+    p.add_argument('--seconds', type=float, help='지정 초 동안만 녹화 (미지정 시 Ctrl+C까지)')
+    p.add_argument('--include-paused', action='store_true', help='메뉴/일시정지(IsRaceOn=0) 패킷도 CSV에 포함')
+    p.add_argument('--raw-bin', help='선택: 원본 324B UDP 패킷 바이너리 덤프 경로')
     commands.add_parser('devices', help='사용할 오디오 출력 장치 목록')
     p = commands.add_parser('demo', help='합성 20/30 km/h 데이터로 전체 파일 흐름 검사. 실제 장치 출력 없음')
     p.add_argument('--output-dir', required=True)
@@ -193,6 +201,11 @@ def main(argv=None):
                 sink = (WavSink(args.wav, audio.sample_rate, len(audio.sensors)) if args.sink == 'wav' else
                         DeviceSink(args.audio_device, audio.sample_rate, len(audio.sensors)) if args.sink == 'audio' else NullSink())
                 run_udp(audio, sink, args.host, args.port, args.seconds, args.timeout_s)
+        elif args.command == 'record-fh5':
+            if args.seconds is not None:
+                finite_number(args.seconds, 'seconds', 0.01)
+            output_csv = args.out or str(default_output_path())
+            emit(record_fh5_udp(output_csv, args.host, args.port, args.seconds, args.include_paused, args.raw_bin))
         elif args.command == 'devices':
             try:
                 import sounddevice as sd
