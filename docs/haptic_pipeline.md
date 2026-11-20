@@ -113,6 +113,29 @@ python -m hapticlab listen --model models/speed_bank.npz --sink none --seconds 3
 python -m hapticlab listen --model models/speed_bank.npz --sink wav --wav exports/udp_capture.wav --seconds 30
 ```
 
+### 다른 PC(같은 Wi-Fi)에서 FH5 UDP 텔레메트리를 CSV로 저장하기
+
+포르자를 실행하는 PC와 수신 노트북이 같은 Wi-Fi/공유기에 연결되어 있으면, 포르자 PC에 별도 프로그램을 설치하지 않고 노트북에서 바로 CSV로 녹화할 수 있습니다.
+
+1. **수신 노트북에서 녹화 시작** (기본 바인딩 `0.0.0.0:5300`, 실행 직후 `local_ips`로 내 노트북 IP 표시):
+   ```powershell
+   .\.venv\Scripts\python.exe -m hapticlab record-fh5 --out captures/fh5_asphalt.csv
+   ```
+   - `--out`을 생략하면 `captures/fh5_YYYYMMDD_HHMMSS.csv`에 자동 저장되며 기존 파일은 덮어쓰지 않습니다.
+   - 원본 324바이트 패킷까지 함께 백업하려면 `--raw-bin captures/fh5_asphalt.bin`을 추가합니다.
+   - 메뉴/일시정지(`IsRaceOn=0`) 패킷은 기본적으로 제외하며, 필요 시 `--include-paused`로 포함할 수 있습니다.
+   - 녹화를 끝내려면 터미널에서 `Ctrl+C`를 누릅니다.
+2. **수신 노트북 Windows 방화벽 허용** (최초 1회, 관리자 PowerShell):
+   ```powershell
+   New-NetFirewallRule -DisplayName "FH5 UDP Telemetry 5300" -Direction Inbound -Protocol UDP -LocalPort 5300 -Action Allow
+   ```
+3. **포르자 PC 인게임 설정**:
+   - **설정 → HUD 및 게임플레이 → Data Out: 켜기(On)**
+   - **Data Out IP Address**: 1단계에서 표시된 수신 노트북 IP (예: `192.168.0.15`)
+   - **Data Out IP Port**: `5300`
+
+CSV에는 `pc_rx_us`, `sender_ip`, `timestamp_ms`, `speed_kmh`, `rpm`, `accel_x/y/z`, 4바퀴 `norm_susp_*`, `susp_m_*`, `surface_rumble_*`, `rumble_strip_*`, `puddle_*`, `throttle`, `brake`, `steer`, `gear` 등이 함께 기록됩니다.
+
 로컬 UDP 324바이트 패킷으로 파싱·일시정지·타임아웃 무음을 검사했습니다. 실제 Forza Horizon 5 게임과 연결한 수신·출력 검증이 추가로 필요합니다. 속도 라벨 없이 영상에서 구분한 동작으로 시작하려면 [동작별 스펙트럼 모델](event_haptics.md)을 사용하세요.
 
 참고 자료:
