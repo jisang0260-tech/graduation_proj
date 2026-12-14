@@ -67,6 +67,10 @@ class CarTelemetry:
     is_race_on: bool
     packet_format: str = FH5_PACKET_FORMAT
     steer: float = 0.0
+    accel_y: float = 0.0
+    surface_rumble: tuple = (0.0, 0.0, 0.0, 0.0)
+    susp_m: tuple = (0.0, 0.0, 0.0, 0.0)
+    rumble_strip: tuple = (0, 0, 0, 0)
 
 
 @dataclass(frozen=True)
@@ -292,6 +296,25 @@ def parse_packet(packet):
         is_race_on=bool(frame.is_race_on),
         packet_format=FH5_PACKET_FORMAT,
         steer=frame.steer,
+        accel_y=frame.accel_y,
+        surface_rumble=(
+            frame.surface_rumble_fl,
+            frame.surface_rumble_fr,
+            frame.surface_rumble_rl,
+            frame.surface_rumble_rr,
+        ),
+        susp_m=(
+            frame.susp_m_fl,
+            frame.susp_m_fr,
+            frame.susp_m_rl,
+            frame.susp_m_rr,
+        ),
+        rumble_strip=(
+            frame.rumble_strip_fl,
+            frame.rumble_strip_fr,
+            frame.rumble_strip_rl,
+            frame.rumble_strip_rr,
+        ),
     )
 
 
