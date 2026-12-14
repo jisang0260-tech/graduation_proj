@@ -20,6 +20,7 @@ internal static class LookupFh5Bridge
             string clipsDir = null;
             string sensor = null;
             string wavPath = null;
+            string recordDir = null;
             int port = DefaultPort;
             bool noAudio = false;
             bool clampHighSpeed = false;
@@ -29,6 +30,7 @@ internal static class LookupFh5Bridge
                 if (args[i] == "--clips" && i + 1 < args.Length) clipsDir = args[++i];
                 else if (args[i] == "--sensor" && i + 1 < args.Length) sensor = args[++i];
                 else if (args[i] == "--wav" && i + 1 < args.Length) wavPath = args[++i];
+                else if (args[i] == "--record-dir" && i + 1 < args.Length) recordDir = args[++i];
                 else if (args[i] == "--port" && i + 1 < args.Length) port = int.Parse(args[++i], CultureInfo.InvariantCulture);
                 else if (args[i] == "--no-audio") noAudio = true;
                 else if (args[i] == "--clamp") clampHighSpeed = true;
@@ -57,16 +59,16 @@ internal static class LookupFh5Bridge
                 if (!string.IsNullOrEmpty(wavPath))
                 {
                     using (var wav = new LookupBridgeWav(wavPath))
-                        Run(socket, stopped, signal, sensor, null, wav, clampHighSpeed);
+                        Run(socket, stopped, signal, sensor, null, wav, clampHighSpeed, recordDir);
                 }
                 else if (noAudio)
                 {
-                    Run(socket, stopped, signal, sensor, null, null, clampHighSpeed);
+                    Run(socket, stopped, signal, sensor, null, null, clampHighSpeed, recordDir);
                 }
                 else
                 {
                     using (var audio = new LookupBridgeAudio())
-                        Run(socket, stopped, signal, sensor, audio, null, clampHighSpeed);
+                        Run(socket, stopped, signal, sensor, audio, null, clampHighSpeed, recordDir);
                 }
             }
             return 0;
@@ -79,7 +81,7 @@ internal static class LookupFh5Bridge
     }
 
     private static void Run(Socket socket, ManualResetEvent stopped, LookupBridgeSignal signal, string sensor,
-        LookupBridgeAudio audio, LookupBridgeWav wav, bool clampHighSpeed)
+        LookupBridgeAudio audio, LookupBridgeWav wav, bool clampHighSpeed, string recordDir)
     {
         var packet = new byte[65536];
         var samples = new short[LookupBridgeAudio.BlockSize];
@@ -88,77 +90,114 @@ internal static class LookupFh5Bridge
         long nextReport = 0;
         long blocks = 0;
         bool wasActive = false;
+        StreamWriter csvWriter = null;
+        FileStream binStream = null;
+        string csvPath = null;
+        EndPoint remoteEp = new IPEndPoint(IPAddress.Any, 0);
 
-        int boundPort = ((IPEndPoint)socket.LocalEndPoint).Port;
-        Console.WriteLine("READY " + boundPort.ToString(CultureInfo.InvariantCulture));
-
-        while (!stopped.WaitOne(0))
+        try
         {
-            if (audio != null && !audio.WaitForBlock(stopped)) break;
-            for (int queued = 0; queued < 256 && socket.Poll(0, SelectMode.SelectRead); queued++)
+            if (!string.IsNullOrEmpty(recordDir))
             {
-                int length = socket.Receive(packet);
-                telemetry.Ingest(packet, length, clock.ElapsedTicks);
+                Directory.CreateDirectory(recordDir);
+                string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture);
+                csvPath = Path.Combine(recordDir, "fh5_live_" + stamp + ".csv");
+                string binPath = Path.Combine(recordDir, "fh5_live_" + stamp + ".bin");
+                csvWriter = new StreamWriter(new FileStream(csvPath, FileMode.CreateNew, FileAccess.Write, FileShare.Read), new UTF8Encoding(false));
+                csvWriter.WriteLine(Fh5Speed.CsvHeader);
+                csvWriter.Flush();
+                binStream = new FileStream(binPath, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+                Console.WriteLine("RECORDING " + Path.GetFullPath(csvPath));
             }
-            long now = clock.ElapsedTicks;
-            int speed = telemetry.Current(now);
-            double surfaceGain = speed >= 0 ? telemetry.SurfaceGain(sensor) : 1.0;
-            bool kerb = speed >= 0 && telemetry.KerbActive(sensor);
-            signal.Render(speed, samples, surfaceGain, kerb, telemetry.LastSpeedMps, clampHighSpeed);
 
-            if (audio != null) audio.Write(samples);
-            else if (wav != null) wav.Write(samples);
+            int boundPort = ((IPEndPoint)socket.LocalEndPoint).Port;
+            Console.WriteLine("READY " + boundPort.ToString(CultureInfo.InvariantCulture));
 
-            if (now >= nextReport)
+            while (!stopped.WaitOne(0))
             {
-                if (speed < 0)
+                if (audio != null && !audio.WaitForBlock(stopped)) break;
+                for (int queued = 0; queued < 256 && socket.Poll(0, SelectMode.SelectRead); queued++)
                 {
-                    if (wasActive || nextReport == 0)
+                    int length = socket.ReceiveFrom(packet, ref remoteEp);
+                    long rxTicks = clock.ElapsedTicks;
+                    if (telemetry.Ingest(packet, length, rxTicks) && csvWriter != null)
                     {
-                        Console.WriteLine("WAIT");
-                        wasActive = false;
+                        long rxUs = (long)Math.Round(rxTicks * 1000000.0 / Stopwatch.Frequency);
+                        string senderIp = ((IPEndPoint)remoteEp).Address.ToString();
+                        csvWriter.WriteLine(Fh5Speed.FormatCsvRow(packet, rxUs, senderIp));
+                        binStream.Write(packet, 0, 324);
+                        if (telemetry.Accepted % 60 == 0)
+                        {
+                            csvWriter.Flush();
+                            binStream.Flush();
+                        }
                     }
                 }
-                else
+                long now = clock.ElapsedTicks;
+                int speed = telemetry.Current(now);
+                double surfaceGain = speed >= 0 ? telemetry.SurfaceGain(sensor) : 1.0;
+                bool kerb = speed >= 0 && telemetry.KerbActive(sensor);
+                signal.Render(speed, samples, surfaceGain, kerb, telemetry.LastSpeedMps, clampHighSpeed);
+
+                if (audio != null) audio.Write(samples);
+                else if (wav != null) wav.Write(samples);
+
+                if (now >= nextReport)
                 {
-                    wasActive = true;
-                    double sumSq = 0;
-                    double peak = 0;
-                    for (int i = 0; i < samples.Length; i++)
+                    if (speed < 0)
                     {
-                        double v = samples[i] / 32767.0;
-                        sumSq += v * v;
-                        double av = Math.Abs(v);
-                        if (av > peak) peak = av;
+                        if (wasActive || nextReport == 0)
+                        {
+                            Console.WriteLine("WAIT");
+                            wasActive = false;
+                        }
                     }
-                    double rms = Math.Sqrt(sumSq / samples.Length);
-
-                    var waveSb = new StringBuilder(PreviewPoints * 5);
-                    int stride = Math.Max(1, samples.Length / PreviewPoints);
-                    for (int k = 0; k < PreviewPoints; k++)
+                    else
                     {
-                        int idx = Math.Min(samples.Length - 1, k * stride);
-                        if (k > 0) waveSb.Append(',');
-                        waveSb.Append(samples[idx].ToString(CultureInfo.InvariantCulture));
-                    }
+                        wasActive = true;
+                        double sumSq = 0;
+                        double peak = 0;
+                        for (int i = 0; i < samples.Length; i++)
+                        {
+                            double v = samples[i] / 32767.0;
+                            sumSq += v * v;
+                            double av = Math.Abs(v);
+                            if (av > peak) peak = av;
+                        }
+                        double rms = Math.Sqrt(sumSq / samples.Length);
 
-                    string binLabel = signal.BinLabel(speed, clampHighSpeed);
-                    Console.WriteLine(string.Format(
-                        CultureInfo.InvariantCulture,
-                        "LIVE {0} {1} {2:0.0000} {3:0.0000} {4:0.00} {5:0.000} {6:0.000} {7} {8}",
-                        speed, binLabel, rms, peak, surfaceGain,
-                        telemetry.LastSuspFl, telemetry.LastRumbleMax, telemetry.Accepted, waveSb.ToString()
-                    ));
+                        var waveSb = new StringBuilder(PreviewPoints * 5);
+                        int stride = Math.Max(1, samples.Length / PreviewPoints);
+                        for (int k = 0; k < PreviewPoints; k++)
+                        {
+                            int idx = Math.Min(samples.Length - 1, k * stride);
+                            if (k > 0) waveSb.Append(',');
+                            waveSb.Append(samples[idx].ToString(CultureInfo.InvariantCulture));
+                        }
+
+                        string binLabel = signal.BinLabel(speed, clampHighSpeed);
+                        Console.WriteLine(string.Format(
+                            CultureInfo.InvariantCulture,
+                            "LIVE {0} {1} {2:0.0000} {3:0.0000} {4:0.00} {5:0.000} {6:0.000} {7} {8}",
+                            speed, binLabel, rms, peak, surfaceGain,
+                            telemetry.LastSuspFl, telemetry.LastRumbleMax, telemetry.Accepted, waveSb.ToString()
+                        ));
+                    }
+                    nextReport = now + Stopwatch.Frequency / 10;
                 }
-                nextReport = now + Stopwatch.Frequency / 10;
-            }
 
-            if (audio == null)
-            {
-                ++blocks;
-                int waitMs = (int)Math.Max(0, blocks * 20 - clock.ElapsedMilliseconds);
-                if (stopped.WaitOne(waitMs)) break;
+                if (audio == null)
+                {
+                    ++blocks;
+                    int waitMs = (int)Math.Max(0, blocks * 20 - clock.ElapsedMilliseconds);
+                    if (stopped.WaitOne(waitMs)) break;
+                }
             }
+        }
+        finally
+        {
+            if (csvWriter != null) { csvWriter.Flush(); csvWriter.Dispose(); }
+            if (binStream != null) { binStream.Flush(); binStream.Dispose(); }
         }
     }
 }

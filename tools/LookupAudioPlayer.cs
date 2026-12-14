@@ -43,7 +43,9 @@ internal sealed class LookupAudioPlayer : Form
     private readonly ComboBox f1Sensor = new ComboBox();
     private readonly CheckBox noAudioCheck = new CheckBox();
     private readonly CheckBox clampCheck = new CheckBox();
+    private readonly CheckBox recordCheck = new CheckBox();
     private readonly Button f1Toggle = new Button();
+    private string recordedCsvPath;
     private readonly LiveWavePanel wavePanel = new LiveWavePanel();
     private readonly List<Button> manualPlayButtons = new List<Button>();
     private readonly Timer f1Timer = new Timer { Interval = 80 };
@@ -85,8 +87,8 @@ internal sealed class LookupAudioPlayer : Form
         clips = bank;
         Text = "속도별 진동 재생 (FH5 실시간 변환 모니터)";
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(700, 500);
-        MinimumSize = new Size(716, 540);
+        ClientSize = new Size(760, 500);
+        MinimumSize = new Size(776, 540);
         Font = new Font("Malgun Gothic", 10);
         BackColor = Color.FromArgb(242, 246, 250);
         ForeColor = Color.FromArgb(25, 43, 62);
@@ -179,15 +181,20 @@ internal sealed class LookupAudioPlayer : Form
         noAudioCheck.Text = "진동기 없음(파형만)";
         noAudioCheck.AutoSize = true;
         noAudioCheck.Checked = true;
-        noAudioCheck.Margin = new Padding(10, 9, 6, 0);
+        noAudioCheck.Margin = new Padding(8, 9, 4, 0);
         clampCheck.Text = "50km/h+ 유지";
         clampCheck.AutoSize = true;
         clampCheck.Checked = true;
-        clampCheck.Margin = new Padding(4, 9, 0, 0);
+        clampCheck.Margin = new Padding(4, 9, 4, 0);
+        recordCheck.Text = "CSV+BIN 저장";
+        recordCheck.AutoSize = true;
+        recordCheck.Checked = true;
+        recordCheck.Margin = new Padding(4, 9, 0, 0);
         controls.Controls.Add(f1Sensor);
         controls.Controls.Add(f1Toggle);
         controls.Controls.Add(noAudioCheck);
         controls.Controls.Add(clampCheck);
+        controls.Controls.Add(recordCheck);
 
         f1Status.Dock = DockStyle.Fill;
         f1Status.Text = "Forza Horizon 5 Data Out (IP: 127.0.0.1, Port: 5300) 켜고 연결 시작을 누르세요.";
@@ -222,6 +229,8 @@ internal sealed class LookupAudioPlayer : Form
         string bridgeArgs = "--clips \"" + Path.Combine(directory, "clips") + "\" --sensor " + LookupClip.ChannelIds[f1Sensor.SelectedIndex];
         if (noAudioCheck.Checked) bridgeArgs += " --no-audio";
         if (clampCheck.Checked) bridgeArgs += " --clamp";
+        if (recordCheck.Checked) bridgeArgs += " --record-dir \"" + Path.Combine(directory, "captures") + "\"";
+        recordedCsvPath = null;
 
         var messages = new ConcurrentQueue<string>();
         var child = new Process {
@@ -257,6 +266,7 @@ internal sealed class LookupAudioPlayer : Form
             f1Sensor.Enabled = false;
             noAudioCheck.Enabled = false;
             clampCheck.Enabled = false;
+            recordCheck.Enabled = false;
             SetManualPlaybackEnabled(false);
             wavePanel.Clear();
             f1Status.Text = "FH5 UDP 연결을 시작하는 중입니다.";
@@ -309,8 +319,9 @@ internal sealed class LookupAudioPlayer : Form
             bool requested = bridgeStopping != null;
             int exitCode = bridge.ExitCode;
             FinishBridge();
-            f1Status.Text = requested ? "FH5 연결을 종료했습니다." :
-                "FH5 연결이 종료됐습니다." + (bridgeError != null ? " · " + bridgeError : exitCode == 0 ? "" : " · 오류 코드 " + exitCode);
+            string savedNote = recordedCsvPath != null ? " · 저장: captures\\" + Path.GetFileName(recordedCsvPath) : "";
+            f1Status.Text = requested ? "FH5 연결을 종료했습니다." + savedNote :
+                "FH5 연결이 종료됐습니다." + savedNote + (bridgeError != null ? " · " + bridgeError : exitCode == 0 ? "" : " · 오류 코드 " + exitCode);
         }
         else if (bridgeStopping != null && bridgeStopping.ElapsedMilliseconds > 800)
         {
@@ -322,7 +333,11 @@ internal sealed class LookupAudioPlayer : Form
 
     private void ShowBridgeMessage(string message)
     {
-        if (message.StartsWith("READY", StringComparison.Ordinal) || message == "WAIT")
+        if (message.StartsWith("RECORDING ", StringComparison.Ordinal))
+        {
+            recordedCsvPath = message.Substring(10).Trim();
+        }
+        else if (message.StartsWith("READY", StringComparison.Ordinal) || message == "WAIT")
         {
             f1Status.Text = "FH5 텔레메트리 대기 중 (127.0.0.1:5300 · 주행 시작 시 실시간 변환)";
             liveMetrics.Text = "실시간 변환 대기 중 · RMS: 0.0000 | Peak: 0.0000 | 노면배율: -";
@@ -368,6 +383,7 @@ internal sealed class LookupAudioPlayer : Form
         f1Sensor.Enabled = true;
         noAudioCheck.Enabled = true;
         clampCheck.Enabled = true;
+        recordCheck.Enabled = true;
         SetManualPlaybackEnabled(true);
     }
 

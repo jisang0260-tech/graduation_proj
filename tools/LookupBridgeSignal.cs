@@ -65,26 +65,26 @@ internal sealed class Fh5Speed
 
     private static bool IsFinite(float v) { return !float.IsNaN(v) && !float.IsInfinity(v); }
 
-    public void Ingest(byte[] packet, int length, long now)
+    public bool Ingest(byte[] packet, int length, long now)
     {
         // Forza Horizon 5 "Data Out" (Dash) packet: 324 bytes, little-endian.
-        if (length != PacketSize) return;
+        if (length != PacketSize) return false;
         int isRaceOn = BitConverter.ToInt32(packet, 0);
         if (isRaceOn == 0)
         {
             seen = false;
             hasPrev = false;
             Paused++;
-            return;
+            return false;
         }
-        if (isRaceOn != 1) return;
+        if (isRaceOn != 1) return false;
 
         uint nextTimestamp = BitConverter.ToUInt32(packet, 4);
-        if (Current(now) >= 0 && unchecked((int)(nextTimestamp - timestampMs)) <= 0) return;
+        if (Current(now) >= 0 && unchecked((int)(nextTimestamp - timestampMs)) <= 0) return false;
 
         float nextSpeedMps = BitConverter.ToSingle(packet, SpeedOffset);
         float nextAccelY = BitConverter.ToSingle(packet, 24);
-        if (!IsFinite(nextSpeedMps) || !IsFinite(nextAccelY) || Math.Abs(nextSpeedMps) > MaxSpeedMps) return;
+        if (!IsFinite(nextSpeedMps) || !IsFinite(nextAccelY) || Math.Abs(nextSpeedMps) > MaxSpeedMps) return false;
 
         uint dtMs = hasPrev ? unchecked(nextTimestamp - timestampMs) : 0;
         double dtSec = (dtMs >= 1 && dtMs <= 250) ? dtMs / 1000.0 : 0.0;
@@ -93,7 +93,7 @@ internal sealed class Fh5Speed
         {
             float sm = BitConverter.ToSingle(packet, 196 + i * 4);
             float rm = BitConverter.ToSingle(packet, 148 + i * 4);
-            if (!IsFinite(sm) || !IsFinite(rm)) return;
+            if (!IsFinite(sm) || !IsFinite(rm)) return false;
             suspVel[i] = dtSec > 0 ? (float)(Math.Abs(sm - prevSusp[i]) / dtSec) : 0f;
             prevSusp[i] = sm;
             susp[i] = sm;
@@ -109,6 +109,79 @@ internal sealed class Fh5Speed
         seen = true;
         hasPrev = true;
         Accepted++;
+        return true;
+    }
+
+    public static readonly string CsvHeader = string.Join(",", new[]
+    {
+        "pc_rx_us", "sender_ip",
+        "is_race_on", "timestamp_ms", "engine_max_rpm", "engine_idle_rpm", "rpm",
+        "speed_mps", "speed_kmh",
+        "accel_x", "accel_y", "accel_z",
+        "vel_x", "vel_y", "vel_z",
+        "ang_vel_x", "ang_vel_y", "ang_vel_z",
+        "yaw", "pitch", "roll",
+        "norm_susp_fl", "norm_susp_fr", "norm_susp_rl", "norm_susp_rr",
+        "tire_slip_ratio_fl", "tire_slip_ratio_fr", "tire_slip_ratio_rl", "tire_slip_ratio_rr",
+        "wheel_rot_fl", "wheel_rot_fr", "wheel_rot_rl", "wheel_rot_rr",
+        "rumble_strip_fl", "rumble_strip_fr", "rumble_strip_rl", "rumble_strip_rr",
+        "puddle_fl", "puddle_fr", "puddle_rl", "puddle_rr",
+        "surface_rumble_fl", "surface_rumble_fr", "surface_rumble_rl", "surface_rumble_rr",
+        "tire_slip_angle_fl", "tire_slip_angle_fr", "tire_slip_angle_rl", "tire_slip_angle_rr",
+        "tire_combined_slip_fl", "tire_combined_slip_fr", "tire_combined_slip_rl", "tire_combined_slip_rr",
+        "susp_m_fl", "susp_m_fr", "susp_m_rl", "susp_m_rr",
+        "car_ordinal", "car_class", "car_pi", "drivetrain_type", "num_cylinders",
+        "pos_x", "pos_y", "pos_z",
+        "power", "torque", "boost",
+        "throttle", "brake", "clutch", "handbrake", "gear", "steer"
+    });
+
+    private static string F(float v) { return v.ToString("G7", CultureInfo.InvariantCulture); }
+    private static string F(double v) { return v.ToString("G9", CultureInfo.InvariantCulture); }
+
+    public static string FormatCsvRow(byte[] p, long pcRxUs, string senderIp)
+    {
+        float speedMps = BitConverter.ToSingle(p, 256);
+        double speedKmh = Math.Round(Math.Abs((double)speedMps) * 3.6, 4);
+        double throttle = p[315] / 255.0;
+        double brake = p[316] / 255.0;
+        double clutch = p[317] / 255.0;
+        double handbrake = p[318] / 255.0;
+        int gear = p[319];
+        double steer = Math.Max(-1.0, Math.Min(1.0, unchecked((sbyte)p[320]) / 127.0));
+        return string.Join(",", new[]
+        {
+            pcRxUs.ToString(CultureInfo.InvariantCulture), senderIp,
+            BitConverter.ToInt32(p, 0).ToString(CultureInfo.InvariantCulture),
+            BitConverter.ToUInt32(p, 4).ToString(CultureInfo.InvariantCulture),
+            F(BitConverter.ToSingle(p, 8)), F(BitConverter.ToSingle(p, 12)), F(BitConverter.ToSingle(p, 16)),
+            F(speedMps), F(speedKmh),
+            F(BitConverter.ToSingle(p, 20)), F(BitConverter.ToSingle(p, 24)), F(BitConverter.ToSingle(p, 28)),
+            F(BitConverter.ToSingle(p, 32)), F(BitConverter.ToSingle(p, 36)), F(BitConverter.ToSingle(p, 40)),
+            F(BitConverter.ToSingle(p, 44)), F(BitConverter.ToSingle(p, 48)), F(BitConverter.ToSingle(p, 52)),
+            F(BitConverter.ToSingle(p, 56)), F(BitConverter.ToSingle(p, 60)), F(BitConverter.ToSingle(p, 64)),
+            F(BitConverter.ToSingle(p, 68)), F(BitConverter.ToSingle(p, 72)), F(BitConverter.ToSingle(p, 76)), F(BitConverter.ToSingle(p, 80)),
+            F(BitConverter.ToSingle(p, 84)), F(BitConverter.ToSingle(p, 88)), F(BitConverter.ToSingle(p, 92)), F(BitConverter.ToSingle(p, 96)),
+            F(BitConverter.ToSingle(p, 100)), F(BitConverter.ToSingle(p, 104)), F(BitConverter.ToSingle(p, 108)), F(BitConverter.ToSingle(p, 112)),
+            BitConverter.ToInt32(p, 116).ToString(CultureInfo.InvariantCulture),
+            BitConverter.ToInt32(p, 120).ToString(CultureInfo.InvariantCulture),
+            BitConverter.ToInt32(p, 124).ToString(CultureInfo.InvariantCulture),
+            BitConverter.ToInt32(p, 128).ToString(CultureInfo.InvariantCulture),
+            F(BitConverter.ToSingle(p, 132)), F(BitConverter.ToSingle(p, 136)), F(BitConverter.ToSingle(p, 140)), F(BitConverter.ToSingle(p, 144)),
+            F(BitConverter.ToSingle(p, 148)), F(BitConverter.ToSingle(p, 152)), F(BitConverter.ToSingle(p, 156)), F(BitConverter.ToSingle(p, 160)),
+            F(BitConverter.ToSingle(p, 164)), F(BitConverter.ToSingle(p, 168)), F(BitConverter.ToSingle(p, 172)), F(BitConverter.ToSingle(p, 176)),
+            F(BitConverter.ToSingle(p, 180)), F(BitConverter.ToSingle(p, 184)), F(BitConverter.ToSingle(p, 188)), F(BitConverter.ToSingle(p, 192)),
+            F(BitConverter.ToSingle(p, 196)), F(BitConverter.ToSingle(p, 200)), F(BitConverter.ToSingle(p, 204)), F(BitConverter.ToSingle(p, 208)),
+            BitConverter.ToInt32(p, 212).ToString(CultureInfo.InvariantCulture),
+            BitConverter.ToInt32(p, 216).ToString(CultureInfo.InvariantCulture),
+            BitConverter.ToInt32(p, 220).ToString(CultureInfo.InvariantCulture),
+            BitConverter.ToInt32(p, 224).ToString(CultureInfo.InvariantCulture),
+            BitConverter.ToInt32(p, 228).ToString(CultureInfo.InvariantCulture),
+            F(BitConverter.ToSingle(p, 244)), F(BitConverter.ToSingle(p, 248)), F(BitConverter.ToSingle(p, 252)),
+            F(BitConverter.ToSingle(p, 260)), F(BitConverter.ToSingle(p, 264)), F(BitConverter.ToSingle(p, 284)),
+            F(throttle), F(brake), F(clutch), F(handbrake),
+            gear.ToString(CultureInfo.InvariantCulture), F(steer)
+        });
     }
 }
 
