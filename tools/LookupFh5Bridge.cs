@@ -9,25 +9,43 @@ using System.Threading;
 
 internal static class LookupFh5Bridge
 {
-    private const int Port = 5300;
+    private const int DefaultPort = 5300;
+    private const int PreviewPoints = 32;
 
     private static int Main(string[] args)
     {
         Console.OutputEncoding = new UTF8Encoding(false);
         try
         {
-            if ((args.Length != 4 && args.Length != 6) || args[0] != "--clips" || args[2] != "--sensor" ||
-                (args.Length == 6 && args[4] != "--wav"))
-                throw new ArgumentException("재생 폴더와 센서를 확인하세요.");
+            string clipsDir = null;
+            string sensor = null;
+            string wavPath = null;
+            int port = DefaultPort;
+            bool noAudio = false;
+            bool clampHighSpeed = false;
+
+            for (int i = 0; i < args.Length; i++)
+            {
+                if (args[i] == "--clips" && i + 1 < args.Length) clipsDir = args[++i];
+                else if (args[i] == "--sensor" && i + 1 < args.Length) sensor = args[++i];
+                else if (args[i] == "--wav" && i + 1 < args.Length) wavPath = args[++i];
+                else if (args[i] == "--port" && i + 1 < args.Length) port = int.Parse(args[++i], CultureInfo.InvariantCulture);
+                else if (args[i] == "--no-audio") noAudio = true;
+                else if (args[i] == "--clamp") clampHighSpeed = true;
+                else throw new ArgumentException("알 수 없는 옵션입니다: " + args[i]);
+            }
+
+            if (string.IsNullOrEmpty(clipsDir) || string.IsNullOrEmpty(sensor))
+                throw new ArgumentException("재생 폴더(--clips)와 센서(--sensor)를 확인하세요.");
 
             using (var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp))
             using (var stopped = new ManualResetEvent(false))
             {
                 socket.ExclusiveAddressUse = true;
-                try { socket.Bind(new IPEndPoint(IPAddress.Loopback, Port)); }
-                catch (SocketException error) { throw new IOException("Forza Horizon 5 UDP 포트 5300을 열지 못했습니다. " + error.Message); }
+                try { socket.Bind(new IPEndPoint(IPAddress.Any, port)); }
+                catch (SocketException error) { throw new IOException("Forza Horizon 5 UDP 포트 " + port + "을 열지 못했습니다. " + error.Message); }
                 socket.Blocking = false;
-                var signal = new LookupBridgeSignal(args[1], args[3]);
+                var signal = new LookupBridgeSignal(clipsDir, sensor);
                 var input = new Thread(delegate()
                 {
                     try { Console.ReadLine(); stopped.Set(); }
@@ -36,13 +54,19 @@ internal static class LookupFh5Bridge
                 }) { IsBackground = true };
                 input.Start();
 
-                if (args.Length == 6)
+                if (!string.IsNullOrEmpty(wavPath))
                 {
-                    using (var wav = new LookupBridgeWav(args[5])) Run(socket, stopped, signal, null, wav);
+                    using (var wav = new LookupBridgeWav(wavPath))
+                        Run(socket, stopped, signal, sensor, null, wav, clampHighSpeed);
+                }
+                else if (noAudio)
+                {
+                    Run(socket, stopped, signal, sensor, null, null, clampHighSpeed);
                 }
                 else
                 {
-                    using (var audio = new LookupBridgeAudio()) Run(socket, stopped, signal, audio, null);
+                    using (var audio = new LookupBridgeAudio())
+                        Run(socket, stopped, signal, sensor, audio, null, clampHighSpeed);
                 }
             }
             return 0;
@@ -54,17 +78,20 @@ internal static class LookupFh5Bridge
         }
     }
 
-    private static void Run(Socket socket, ManualResetEvent stopped, LookupBridgeSignal signal,
-        LookupBridgeAudio audio, LookupBridgeWav wav)
+    private static void Run(Socket socket, ManualResetEvent stopped, LookupBridgeSignal signal, string sensor,
+        LookupBridgeAudio audio, LookupBridgeWav wav, bool clampHighSpeed)
     {
         var packet = new byte[65536];
         var samples = new short[LookupBridgeAudio.BlockSize];
         var telemetry = new Fh5Speed();
         var clock = Stopwatch.StartNew();
-        int lastReported = int.MinValue;
         long nextReport = 0;
         long blocks = 0;
-        Console.WriteLine("READY");
+        bool wasActive = false;
+
+        int boundPort = ((IPEndPoint)socket.LocalEndPoint).Port;
+        Console.WriteLine("READY " + boundPort.ToString(CultureInfo.InvariantCulture));
+
         while (!stopped.WaitOne(0))
         {
             if (audio != null && !audio.WaitForBlock(stopped)) break;
@@ -75,17 +102,57 @@ internal static class LookupFh5Bridge
             }
             long now = clock.ElapsedTicks;
             int speed = telemetry.Current(now);
-            signal.Render(speed, samples);
-            if (audio != null) audio.Write(samples);
-            else wav.Write(samples);
+            double surfaceGain = speed >= 0 ? telemetry.SurfaceGain(sensor) : 1.0;
+            bool kerb = speed >= 0 && telemetry.KerbActive(sensor);
+            signal.Render(speed, samples, surfaceGain, kerb, telemetry.LastSpeedMps, clampHighSpeed);
 
-            if (speed != lastReported && now >= nextReport)
+            if (audio != null) audio.Write(samples);
+            else if (wav != null) wav.Write(samples);
+
+            if (now >= nextReport)
             {
-                if (speed < 0) Console.WriteLine("WAIT");
-                else Console.WriteLine((signal.Supports(speed) ? "SPEED " : "RANGE ") + speed.ToString(CultureInfo.InvariantCulture));
-                lastReported = speed;
+                if (speed < 0)
+                {
+                    if (wasActive || nextReport == 0)
+                    {
+                        Console.WriteLine("WAIT");
+                        wasActive = false;
+                    }
+                }
+                else
+                {
+                    wasActive = true;
+                    double sumSq = 0;
+                    double peak = 0;
+                    for (int i = 0; i < samples.Length; i++)
+                    {
+                        double v = samples[i] / 32767.0;
+                        sumSq += v * v;
+                        double av = Math.Abs(v);
+                        if (av > peak) peak = av;
+                    }
+                    double rms = Math.Sqrt(sumSq / samples.Length);
+
+                    var waveSb = new StringBuilder(PreviewPoints * 5);
+                    int stride = Math.Max(1, samples.Length / PreviewPoints);
+                    for (int k = 0; k < PreviewPoints; k++)
+                    {
+                        int idx = Math.Min(samples.Length - 1, k * stride);
+                        if (k > 0) waveSb.Append(',');
+                        waveSb.Append(samples[idx].ToString(CultureInfo.InvariantCulture));
+                    }
+
+                    string binLabel = signal.BinLabel(speed, clampHighSpeed);
+                    Console.WriteLine(string.Format(
+                        CultureInfo.InvariantCulture,
+                        "LIVE {0} {1} {2:0.0000} {3:0.0000} {4:0.00} {5:0.000} {6:0.000} {7} {8}",
+                        speed, binLabel, rms, peak, surfaceGain,
+                        telemetry.LastSuspFl, telemetry.LastRumbleMax, telemetry.Accepted, waveSb.ToString()
+                    ));
+                }
                 nextReport = now + Stopwatch.Frequency / 10;
             }
+
             if (audio == null)
             {
                 ++blocks;

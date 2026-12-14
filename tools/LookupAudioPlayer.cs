@@ -39,10 +39,14 @@ internal sealed class LookupAudioPlayer : Form
     private readonly NumericUpDown speed = new NumericUpDown();
     private readonly Label status = new Label();
     private readonly Label f1Status = new Label();
+    private readonly Label liveMetrics = new Label();
     private readonly ComboBox f1Sensor = new ComboBox();
+    private readonly CheckBox noAudioCheck = new CheckBox();
+    private readonly CheckBox clampCheck = new CheckBox();
     private readonly Button f1Toggle = new Button();
+    private readonly LiveWavePanel wavePanel = new LiveWavePanel();
     private readonly List<Button> manualPlayButtons = new List<Button>();
-    private readonly Timer f1Timer = new Timer { Interval = 100 };
+    private readonly Timer f1Timer = new Timer { Interval = 80 };
     private Process bridge;
     private ConcurrentQueue<string> bridgeMessages;
     private Stopwatch bridgeStopping;
@@ -79,10 +83,10 @@ internal sealed class LookupAudioPlayer : Form
     private LookupAudioPlayer(List<LookupClip> bank)
     {
         clips = bank;
-        Text = "속도별 진동 재생";
+        Text = "속도별 진동 재생 (FH5 실시간 변환 모니터)";
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(640, 333);
-        MinimumSize = new Size(656, 372);
+        ClientSize = new Size(700, 500);
+        MinimumSize = new Size(716, 540);
         Font = new Font("Malgun Gothic", 10);
         BackColor = Color.FromArgb(242, 246, 250);
         ForeColor = Color.FromArgb(25, 43, 62);
@@ -150,32 +154,57 @@ internal sealed class LookupAudioPlayer : Form
 
     private Control CreateF1Panel()
     {
-        var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2,
-            BackColor = Color.White, Padding = new Padding(8, 4, 8, 4), Margin = new Padding(3, 0, 3, 0) };
+        var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4,
+            BackColor = Color.White, Padding = new Padding(8, 6, 8, 8), Margin = new Padding(3, 0, 3, 0) };
         panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+        panel.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
         panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
         var controls = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = new Padding(0) };
         controls.Controls.Add(new Label { Text = "FH5 UDP", AutoSize = true, Font = new Font(Font, FontStyle.Bold), Margin = new Padding(3, 9, 8, 0) });
         f1Sensor.DropDownStyle = ComboBoxStyle.DropDownList;
         f1Sensor.Items.AddRange(Locations);
         f1Sensor.SelectedIndex = 2;
-        f1Sensor.Width = 142;
+        f1Sensor.Width = 128;
         f1Sensor.Margin = new Padding(0, 6, 6, 0);
         f1Sensor.AccessibleName = "FH5 재생 센서";
         f1Toggle.Text = "FH5 연결 시작";
-        f1Toggle.Width = 118;
+        f1Toggle.Width = 114;
         f1Toggle.Height = 31;
         f1Toggle.Click += delegate {
             if (bridge == null) StartBridge();
             else RequestBridgeStop();
         };
+        noAudioCheck.Text = "진동기 없음(파형만)";
+        noAudioCheck.AutoSize = true;
+        noAudioCheck.Checked = true;
+        noAudioCheck.Margin = new Padding(10, 9, 6, 0);
+        clampCheck.Text = "50km/h+ 유지";
+        clampCheck.AutoSize = true;
+        clampCheck.Checked = true;
+        clampCheck.Margin = new Padding(4, 9, 0, 0);
         controls.Controls.Add(f1Sensor);
         controls.Controls.Add(f1Toggle);
+        controls.Controls.Add(noAudioCheck);
+        controls.Controls.Add(clampCheck);
+
         f1Status.Dock = DockStyle.Fill;
-        f1Status.Text = "Forza Horizon 5의 Data Out(127.0.0.1:5300)을 켠 뒤 연결하세요.";
-        f1Status.Margin = new Padding(3, 0, 0, 0);
+        f1Status.Text = "Forza Horizon 5 Data Out (IP: 127.0.0.1, Port: 5300) 켜고 연결 시작을 누르세요.";
+        f1Status.Margin = new Padding(3, 2, 0, 0);
+
+        liveMetrics.Dock = DockStyle.Fill;
+        liveMetrics.ForeColor = Color.FromArgb(21, 74, 115);
+        liveMetrics.Text = "실시간 변환 대기 중 · RMS: - | Peak: - | 노면배율: - | SuspFL: - | Rumble: -";
+        liveMetrics.Margin = new Padding(3, 0, 0, 0);
+
+        wavePanel.Dock = DockStyle.Fill;
+        wavePanel.Margin = new Padding(3, 4, 3, 0);
+
         panel.Controls.Add(controls, 0, 0);
         panel.Controls.Add(f1Status, 0, 1);
+        panel.Controls.Add(liveMetrics, 0, 2);
+        panel.Controls.Add(wavePanel, 0, 3);
         f1Timer.Tick += delegate { RefreshBridge(); };
         return panel;
     }
@@ -190,11 +219,15 @@ internal sealed class LookupAudioPlayer : Form
             return;
         }
 
+        string bridgeArgs = "--clips \"" + Path.Combine(directory, "clips") + "\" --sensor " + LookupClip.ChannelIds[f1Sensor.SelectedIndex];
+        if (noAudioCheck.Checked) bridgeArgs += " --no-audio";
+        if (clampCheck.Checked) bridgeArgs += " --clamp";
+
         var messages = new ConcurrentQueue<string>();
         var child = new Process {
             StartInfo = new ProcessStartInfo {
                 FileName = executable,
-                Arguments = "--clips \"" + Path.Combine(directory, "clips") + "\" --sensor " + LookupClip.ChannelIds[f1Sensor.SelectedIndex],
+                Arguments = bridgeArgs,
                 WorkingDirectory = directory,
                 UseShellExecute = false,
                 CreateNoWindow = true,
@@ -222,7 +255,10 @@ internal sealed class LookupAudioPlayer : Form
             child.BeginErrorReadLine();
             f1Toggle.Text = "FH5 연결 종료";
             f1Sensor.Enabled = false;
+            noAudioCheck.Enabled = false;
+            clampCheck.Enabled = false;
             SetManualPlaybackEnabled(false);
+            wavePanel.Clear();
             f1Status.Text = "FH5 UDP 연결을 시작하는 중입니다.";
             f1Timer.Start();
         }
@@ -286,8 +322,32 @@ internal sealed class LookupAudioPlayer : Form
 
     private void ShowBridgeMessage(string message)
     {
-        if (message == "READY" || message == "WAIT")
-            f1Status.Text = "FH5 텔레메트리 대기 중";
+        if (message.StartsWith("READY", StringComparison.Ordinal) || message == "WAIT")
+        {
+            f1Status.Text = "FH5 텔레메트리 대기 중 (127.0.0.1:5300 · 주행 시작 시 실시간 변환)";
+            liveMetrics.Text = "실시간 변환 대기 중 · RMS: 0.0000 | Peak: 0.0000 | 노면배율: -";
+            wavePanel.PushZero();
+        }
+        else if (message.StartsWith("LIVE ", StringComparison.Ordinal))
+        {
+            string[] parts = message.Split(' ');
+            if (parts.Length >= 10)
+            {
+                string spd = parts[1];
+                string bin = parts[2];
+                string rms = parts[3];
+                string peak = parts[4];
+                string sGain = parts[5];
+                string susp = parts[6];
+                string rumble = parts[7];
+                string cnt = parts[8];
+                f1Status.Text = bin == "RANGE"
+                    ? "FH5 수신 중 · " + spd + " km/h · 재생 범위 밖 · 패킷 " + cnt + "개"
+                    : "FH5 실시간 변환 중 · " + spd + " km/h (" + bin + " 구간) · 패킷 " + cnt + "개";
+                liveMetrics.Text = "변환 RMS: " + rms + " | Peak: " + peak + " | 노면배율: " + sGain + "x | SuspFL: " + susp + "m | Rumble: " + rumble;
+                wavePanel.PushSamples(parts[9]);
+            }
+        }
         else if (message.StartsWith("SPEED ", StringComparison.Ordinal))
             f1Status.Text = "FH5 수신 중 · " + message.Substring(6) + " km/h";
         else if (message.StartsWith("RANGE ", StringComparison.Ordinal))
@@ -306,6 +366,8 @@ internal sealed class LookupAudioPlayer : Form
         f1Toggle.Text = "FH5 연결 시작";
         f1Toggle.Enabled = true;
         f1Sensor.Enabled = true;
+        noAudioCheck.Enabled = true;
+        clampCheck.Enabled = true;
         SetManualPlaybackEnabled(true);
     }
 
@@ -411,5 +473,81 @@ internal sealed class LookupAudioPlayer : Form
             if (args.Length == 0) MessageBox.Show(error.Message, "속도별 진동 재생", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
+    }
+}
+
+internal sealed class LiveWavePanel : Panel
+{
+    private const int Capacity = 256;
+    private readonly float[] ring = new float[Capacity];
+    private int writeIndex = 0;
+
+    public LiveWavePanel()
+    {
+        DoubleBuffered = true;
+        BackColor = Color.FromArgb(18, 26, 36);
+    }
+
+    public void Clear()
+    {
+        Array.Clear(ring, 0, ring.Length);
+        writeIndex = 0;
+        Invalidate();
+    }
+
+    public void PushZero()
+    {
+        for (int i = 0; i < 16; i++)
+        {
+            ring[writeIndex] = 0f;
+            writeIndex = (writeIndex + 1) % Capacity;
+        }
+        Invalidate();
+    }
+
+    public void PushSamples(string csv)
+    {
+        string[] tokens = csv.Split(',');
+        for (int i = 0; i < tokens.Length; i++)
+        {
+            short v;
+            if (short.TryParse(tokens[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out v))
+            {
+                ring[writeIndex] = v / (0.25f * 32767f);
+                writeIndex = (writeIndex + 1) % Capacity;
+            }
+        }
+        Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        Graphics g = e.Graphics;
+        int w = ClientSize.Width;
+        int h = ClientSize.Height;
+        if (w < 4 || h < 4) return;
+        float mid = h * 0.5f;
+
+        using (var grid = new Pen(Color.FromArgb(45, 62, 80), 1))
+        {
+            g.DrawLine(grid, 0, mid, w, mid);
+            g.DrawLine(grid, 0, h * 0.25f, w, h * 0.25f);
+            g.DrawLine(grid, 0, h * 0.75f, w, h * 0.75f);
+        }
+
+        var pts = new PointF[Capacity];
+        for (int i = 0; i < Capacity; i++)
+        {
+            int idx = (writeIndex + i) % Capacity;
+            float val = Math.Max(-1f, Math.Min(1f, ring[idx]));
+            pts[i] = new PointF((float)i * (w - 1) / (Capacity - 1), mid - val * (h * 0.44f));
+        }
+
+        using (var wavePen = new Pen(Color.FromArgb(64, 224, 160), 1.8f))
+            g.DrawLines(wavePen, pts);
+
+        using (var brush = new SolidBrush(Color.FromArgb(160, 185, 205)))
+            g.DrawString("실시간 변환 햅틱 파형 (48 kHz 출력 미리보기, ±0.25 Peak)", Font, brush, 6, 4);
     }
 }
