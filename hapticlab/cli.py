@@ -13,6 +13,7 @@ from .event_data import EVENTS, read_event_windows
 from .event_decoder import EventRenderer, decode_events
 from .event_model import fit_event_model, load_event_model, save_event_model
 from .fh5_recorder import default_output_path, record_fh5_udp
+from .lookup_haptics import LOOKUP_SENSORS, LookupSurfaceRenderer, load_lookup_clips, replay_fh5_udp
 from .manifest import read_manifest, write_manifest
 from .model import evaluate_bank, fit_bank, load_bank, save_bank
 from .runtime import run_udp
@@ -133,6 +134,26 @@ def make_parser():
     p.add_argument('--seconds', type=float, help='지정 초 동안만 녹화 (미지정 시 Ctrl+C까지)')
     p.add_argument('--include-paused', action='store_true', help='메뉴/일시정지(IsRaceOn=0) 패킷도 CSV에 포함')
     p.add_argument('--raw-bin', help='선택: 원본 324B UDP 패킷 바이너리 덤프 경로')
+    p = commands.add_parser('listen-lookup', help='실측 속도 룩업 테이블과 FH5 노면 UDP로 실시간 진동 생성')
+    p.add_argument('--clips', default='dist/SpeedHaptics/clips', help='실측 clips.tsv 및 WAV 폴더')
+    p.add_argument('--sensor', action='append', choices=LOOKUP_SENSORS, help='출력 센서 순서 (기본 seat)')
+    p.add_argument('--sink', choices=['none', 'wav', 'audio'], default='none')
+    p.add_argument('--wav', help='WAV 출력 경로 (--sink wav 시 필수)')
+    p.add_argument('--audio-device', type=int)
+    p.add_argument('--host', default='127.0.0.1')
+    p.add_argument('--port', type=int, default=5300)
+    p.add_argument('--seconds', type=float)
+    p.add_argument('--timeout-s', type=float, default=0.5)
+    p.add_argument('--gain', type=float, default=1.0)
+    p.add_argument('--peak-limit', type=float, default=0.25)
+    p.add_argument('--surface-strength', type=float, default=0.8)
+    p.add_argument('--clamp-high-speed', action='store_true', help='50 km/h 초과 시 최고 실측 구간(45-50)으로 유지')
+    p = commands.add_parser('replay-fh5', help='오픈/녹화 FH5 데이터(.pcap/.bin/.csv)를 실시간 UDP 패킷으로 재전송')
+    p.add_argument('--input', required=True, help='입력 .pcap, .bin 또는 .csv 경로')
+    p.add_argument('--host', default='127.0.0.1')
+    p.add_argument('--port', type=int, default=5300)
+    p.add_argument('--speed-factor', type=float, default=1.0, help='재생 배속 (기본 1.0 실시간)')
+    p.add_argument('--max-packets', type=int)
     commands.add_parser('devices', help='사용할 오디오 출력 장치 목록')
     p = commands.add_parser('demo', help='합성 20/30 km/h 데이터로 전체 파일 흐름 검사. 실제 장치 출력 없음')
     p.add_argument('--output-dir', required=True)
@@ -206,6 +227,26 @@ def main(argv=None):
                 finite_number(args.seconds, 'seconds', 0.01)
             output_csv = args.out or str(default_output_path())
             emit(record_fh5_udp(output_csv, args.host, args.port, args.seconds, args.include_paused, args.raw_bin))
+        elif args.command == 'listen-lookup':
+            if args.seconds is not None:
+                finite_number(args.seconds, 'seconds', 0.01)
+            if args.sink == 'wav' and not args.wav:
+                raise ValueError('WAV 출력 경로 --wav가 필요합니다.')
+            bank = load_lookup_clips(args.clips)
+            sensors = tuple(args.sensor or ['seat'])
+            audio = LookupSurfaceRenderer(
+                bank,
+                sensors=sensors,
+                gain=args.gain,
+                peak_limit=args.peak_limit,
+                surface_strength=args.surface_strength,
+                clamp_high_speed=args.clamp_high_speed,
+            )
+            sink = (WavSink(args.wav, audio.sample_rate, len(audio.sensors)) if args.sink == 'wav' else
+                    DeviceSink(args.audio_device, audio.sample_rate, len(audio.sensors)) if args.sink == 'audio' else NullSink())
+            run_udp(audio, sink, args.host, args.port, args.seconds, args.timeout_s)
+        elif args.command == 'replay-fh5':
+            replay_fh5_udp(args.input, args.host, args.port, args.speed_factor, args.max_packets)
         elif args.command == 'devices':
             try:
                 import sounddevice as sd
