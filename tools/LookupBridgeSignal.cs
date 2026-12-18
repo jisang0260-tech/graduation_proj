@@ -9,13 +9,12 @@ internal sealed class Fh5Speed
     private const int PacketSize = 324;
     private const int SpeedOffset = 256;
     private const float MaxSpeedMps = 250f;
-    private const double SurfaceStrength = 0.8;
+    private const double SurfaceStrength = 0.85;
 
     private bool seen;
     private bool hasPrev;
     private uint timestampMs;
     private long received;
-    private int speed;
     private float speedMps;
     private float accelY;
     private readonly float[] prevSusp = new float[4];
@@ -29,6 +28,7 @@ internal sealed class Fh5Speed
     public float LastSuspFl { get { return susp[0]; } }
     public float LastAccelY { get { return accelY; } }
     public float LastSpeedMps { get { return speedMps; } }
+    public double LastSpeedKmh { get { return Math.Abs((double)speedMps) * 3.6; } }
     public float LastRumbleMax
     {
         get
@@ -40,19 +40,40 @@ internal sealed class Fh5Speed
 
     public int Current(long now)
     {
-        return seen && now - received <= Stopwatch.Frequency / 2 ? speed : -1;
+        return seen && now - received <= Stopwatch.Frequency / 2
+            ? (int)Math.Round(LastSpeedKmh, MidpointRounding.AwayFromZero)
+            : -1;
+    }
+
+    public double CurrentSpeedKmh(long now)
+    {
+        return seen && now - received <= Stopwatch.Frequency / 2 ? LastSpeedKmh : -1.0;
+    }
+
+    private static double SurfaceMaterialScore(float rumbleValue)
+    {
+        double val = Math.Abs((double)rumbleValue);
+        if (val >= 0.30) return 1.0;
+        if (val >= 0.05) return 0.45;
+        return 0.0;
     }
 
     public double SurfaceGain(string sensor)
     {
+        double moveGate = Math.Min(1.0, Math.Max(0.0, (LastSpeedKmh - 1.5) / 8.5));
         double[] excite = new double[4];
         for (int i = 0; i < 4; i++)
-            excite[i] = Math.Min(1.0, 0.7 * Math.Abs(rumble[i]) + 1.8 * suspVel[i]);
+        {
+            double matScore = SurfaceMaterialScore(rumble[i]);
+            double suspScore = Math.Tanh(suspVel[i] / 0.35);
+            excite[i] = moveGate * Math.Min(1.0, 0.55 * matScore + 0.65 * suspScore);
+        }
 
+        double accelScore = moveGate * Math.Tanh(Math.Abs((double)accelY) / 10.0);
         double value;
         if (sensor == "handle_left") value = excite[0];
         else if (sensor == "handle_right") value = excite[1];
-        else value = Math.Min(1.0, 0.5 * (excite[2] + excite[3]) + Math.Min(0.5, Math.Abs(accelY) / 12.0));
+        else value = Math.Min(1.0, 0.5 * (excite[2] + excite[3]) + 0.45 * accelScore);
         return 1.0 + SurfaceStrength * value;
     }
 
@@ -104,7 +125,6 @@ internal sealed class Fh5Speed
         timestampMs = nextTimestamp;
         speedMps = nextSpeedMps;
         accelY = nextAccelY;
-        speed = (int)Math.Round(Math.Abs(nextSpeedMps) * 3.6, MidpointRounding.AwayFromZero);
         received = now;
         seen = true;
         hasPrev = true;
@@ -190,7 +210,7 @@ internal sealed class LookupBridgeSignal
     public const int Rate = 48000;
     private const int LoopOverlap = Rate / 50;
     private const int Transition = Rate / 20;
-    private const double PeakLimit = 0.25 * 32767.0;
+    private const double PeakLimit = 0.85 * 32767.0;
 
     private sealed class Clip
     {
@@ -199,6 +219,7 @@ internal sealed class LookupBridgeSignal
     }
 
     private readonly List<Clip> clips = new List<Clip>();
+    private readonly int clipLength;
     private readonly double[] gains;
     private readonly double[] from;
     private int target = -1;
@@ -206,11 +227,26 @@ internal sealed class LookupBridgeSignal
     private int position = LoopOverlap;
     private double smoothSurface = 1.0;
     private double kerbPhase = 0.0;
+    // 4th-order (cascaded 2x2nd-order) Butterworth post-limiter LPF (-24 dB/oct):
+    // strips all audible >135 Hz (handle) / >80 Hz (seat) clipping harmonics cleanly without clicks.
+    private readonly double b0, b1, b2, a1, a2;
+    private double lpf1Z1, lpf1Z2, lpf2Z1, lpf2Z2;
 
     public LookupBridgeSignal(string directory, string sensor)
     {
         if (sensor != "handle_left" && sensor != "handle_right" && sensor != "seat")
             throw new ArgumentException("센서를 확인하세요.");
+
+        double cutoffHz = (sensor == "seat") ? 80.0 : 135.0;
+        double w0 = 2.0 * Math.PI * cutoffHz / Rate;
+        double cosW = Math.Cos(w0);
+        double alpha = Math.Sin(w0) / Math.Sqrt(2.0);
+        double a0 = 1.0 + alpha;
+        b0 = (1.0 - cosW) * 0.5 / a0;
+        b1 = (1.0 - cosW) / a0;
+        b2 = b0;
+        a1 = -2.0 * cosW / a0;
+        a2 = (1.0 - alpha) / a0;
 
         int previousUpper = 0;
         foreach (string line in File.ReadLines(Path.Combine(directory, "clips.tsv")))
@@ -226,10 +262,13 @@ internal sealed class LookupBridgeSignal
             };
             if (clip.Lower < previousUpper || clip.Upper <= clip.Lower)
                 throw new InvalidDataException("속도 구간을 확인하세요.");
+            if (clips.Count > 0 && clip.Samples.Length != clips[0].Samples.Length)
+                throw new InvalidDataException("WAV 길이가 일치하지 않습니다.");
             clips.Add(clip);
             previousUpper = clip.Upper;
         }
         if (clips.Count == 0) throw new InvalidDataException("재생할 WAV가 없습니다.");
+        clipLength = clips[0].Samples.Length;
         gains = new double[clips.Count];
         from = new double[clips.Count];
     }
@@ -254,10 +293,11 @@ internal sealed class LookupBridgeSignal
                         reader.ReadUInt32() == Rate && reader.ReadUInt32() == Rate * 2 &&
                         reader.ReadUInt16() == 2 && reader.ReadUInt16() == 16;
                 }
-                if (chunk == 0x61746164 && format && length == Rate * 2)
+                if (chunk == 0x61746164 && format && length >= Rate * 2 && (length & 1) == 0)
                 {
-                    var samples = new short[Rate];
-                    Buffer.BlockCopy(reader.ReadBytes(Rate * 2), 0, samples, 0, Rate * 2);
+                    int byteLen = checked((int)length);
+                    var samples = new short[byteLen / 2];
+                    Buffer.BlockCopy(reader.ReadBytes(byteLen), 0, samples, 0, byteLen);
                     return samples;
                 }
                 reader.BaseStream.Position = next;
@@ -266,30 +306,52 @@ internal sealed class LookupBridgeSignal
         throw new InvalidDataException("48 kHz 모노 WAV가 필요합니다. " + Path.GetFileName(path));
     }
 
-    private int Find(int speed, bool clampHighSpeed)
+    private int Find(double speedKmh, bool clampHighSpeed)
     {
-        if (speed < 0) return -1;
-        int idx = clips.FindIndex(clip => speed >= clip.Lower && speed < clip.Upper);
+        if (speedKmh < 0 || double.IsNaN(speedKmh) || double.IsInfinity(speedKmh)) return -1;
+        int idx = clips.FindIndex(clip => speedKmh >= clip.Lower && speedKmh < clip.Upper);
         if (idx >= 0) return idx;
-        if (clampHighSpeed && clips.Count > 0 && speed >= clips[clips.Count - 1].Upper)
+        if (clampHighSpeed && clips.Count > 0 && speedKmh >= clips[clips.Count - 1].Upper)
             return clips.Count - 1;
         return -1;
     }
 
-    public bool Supports(int speed, bool clampHighSpeed) { return Find(speed, clampHighSpeed) >= 0; }
+    public bool Supports(double speedKmh, bool clampHighSpeed) { return Find(speedKmh, clampHighSpeed) >= 0; }
 
-    public string BinLabel(int speed, bool clampHighSpeed)
+    public string BinLabel(double speedKmh, bool clampHighSpeed)
     {
-        int idx = Find(speed, clampHighSpeed);
+        int idx = Find(speedKmh, clampHighSpeed);
         if (idx < 0) return "RANGE";
         Clip c = clips[idx];
-        bool clamped = speed >= c.Upper;
+        bool clamped = speedKmh >= c.Upper;
         return string.Format(CultureInfo.InvariantCulture, "{0}-{1}{2}", c.Lower, c.Upper, clamped ? "+" : "");
     }
 
-    public void Render(int speed, short[] samples, double targetSurfaceGain, bool kerb, float speedMps, bool clampHighSpeed)
+    public short[] GetClipForSpeed(double speedKmh)
     {
-        int next = Find(speed, clampHighSpeed);
+        int idx = Find(speedKmh, true);
+        if (idx < 0) idx = clips.Count / 2;
+        return clips[idx].Samples;
+    }
+
+    public double ComputeSpeedScale(double speedKmh, bool clampHighSpeed)
+    {
+        int idx = Find(speedKmh, clampHighSpeed);
+        if (idx < 0) return 1.0;
+        double maxUpper = clips[clips.Count - 1].Upper;
+        if (speedKmh >= 5.0 && speedKmh < maxUpper)
+        {
+            double binMid = 0.5 * (clips[idx].Lower + clips[idx].Upper);
+            return Math.Min(1.10, Math.Max(0.90, Math.Sqrt(speedKmh / Math.Max(binMid, 1e-6))));
+        }
+        if (clampHighSpeed && speedKmh >= maxUpper)
+            return Math.Min(1.96, Math.Sqrt(speedKmh / Math.Max(maxUpper, 1e-6)));
+        return 1.0;
+    }
+
+    public void Render(double speedKmh, short[] samples, double targetSurfaceGain, bool kerb, float speedMps, bool clampHighSpeed, double userGain = 1.0)
+    {
+        int next = Find(speedKmh, clampHighSpeed);
         if (target != next)
         {
             Array.Copy(gains, from, gains.Length);
@@ -297,7 +359,8 @@ internal sealed class LookupBridgeSignal
             transitionPosition = 0;
         }
 
-        double surfaceEnd = next >= 0 ? Math.Max(1.0, Math.Min(2.0, targetSurfaceGain)) : 1.0;
+        double speedScale = ComputeSpeedScale(speedKmh, clampHighSpeed);
+        double surfaceEnd = next >= 0 ? Math.Max(0.0, Math.Min(6.0, targetSurfaceGain * speedScale * userGain)) : 1.0;
         double surfaceStart = smoothSurface;
         double kerbHz = Math.Min(55.0, Math.Max(12.0, Math.Abs(speedMps) / 0.35));
         double kerbStep = 2.0 * Math.PI * kerbHz / Rate;
@@ -312,7 +375,7 @@ internal sealed class LookupBridgeSignal
             }
 
             double value = 0;
-            int head = position - (Rate - LoopOverlap);
+            int head = position - (clipLength - LoopOverlap);
             for (int j = 0; j < gains.Length; j++)
             {
                 if (gains[j] == 0) continue;
@@ -334,13 +397,22 @@ internal sealed class LookupBridgeSignal
             {
                 kerbPhase += kerbStep;
                 if (kerbPhase >= 2.0 * Math.PI) kerbPhase -= 2.0 * Math.PI;
-                value += 0.06 * 32767.0 * Math.Sin(kerbPhase);
+                value += 0.12 * 32767.0 * userGain * Math.Sin(kerbPhase);
             }
 
+            value = PeakLimit * Math.Tanh(value / PeakLimit);
+            // Cascaded 4th-order Butterworth LPF (-24 dB/oct) strips all >135 Hz handle / >80 Hz seat harmonics
+            double s1 = b0 * value + lpf1Z1;
+            lpf1Z1 = b1 * value - a1 * s1 + lpf1Z2;
+            lpf1Z2 = b2 * value - a2 * s1;
+            double s2 = b0 * s1 + lpf2Z1;
+            lpf2Z1 = b1 * s1 - a1 * s2 + lpf2Z2;
+            lpf2Z2 = b2 * s1 - a2 * s2;
+            value = s2;
             if (value > PeakLimit) value = PeakLimit;
             else if (value < -PeakLimit) value = -PeakLimit;
             samples[i] = (short)Math.Round(value);
-            if (++position == Rate) position = LoopOverlap;
+            if (++position == clipLength) position = LoopOverlap;
         }
         smoothSurface = surfaceEnd;
     }

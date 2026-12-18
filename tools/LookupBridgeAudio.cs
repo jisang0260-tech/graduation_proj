@@ -1,11 +1,19 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
 
+internal sealed class AudioDeviceInfo
+{
+    public int Id;
+    public string Name;
+    public ushort Channels;
+}
+
 internal sealed class LookupBridgeAudio : IDisposable
 {
-    public const int BlockSize = 960; // 20 ms
+    public const int BlockSize = 960; // 20 ms at 48 kHz
     private const int HeaderDone = 1;
 
     [StructLayout(LayoutKind.Sequential, Pack = 2)]
@@ -27,6 +35,20 @@ internal sealed class LookupBridgeAudio : IDisposable
         public UIntPtr Reserved;
     }
 
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct WaveOutCapsW
+    {
+        public ushort wMid;
+        public ushort wPid;
+        public uint vDriverVersion;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string szPname;
+        public uint dwFormats;
+        public ushort wChannels;
+        public ushort wReserved1;
+        public uint dwSupport;
+    }
+
     private sealed class Block
     {
         public IntPtr Data, Header;
@@ -36,25 +58,62 @@ internal sealed class LookupBridgeAudio : IDisposable
     private static readonly uint HeaderSize = (uint)Marshal.SizeOf(typeof(Header));
     private static readonly int FlagsOffset = Marshal.OffsetOf(typeof(Header), "Flags").ToInt32();
     private readonly AutoResetEvent completed = new AutoResetEvent(false);
-    private readonly Block[] blocks = { new Block(), new Block(), new Block() };
+    private readonly Block[] blocks;
+    private readonly int channels;
+    private readonly int blockBytes;
     private IntPtr device;
     private int next;
 
-    public LookupBridgeAudio()
+    public static List<AudioDeviceInfo> ListOutputDevices()
     {
+        var list = new List<AudioDeviceInfo>();
+        uint count = waveOutGetNumDevs();
+        uint capsSize = (uint)Marshal.SizeOf(typeof(WaveOutCapsW));
+        for (uint i = 0; i < count; i++)
+        {
+            WaveOutCapsW caps = new WaveOutCapsW();
+            if (waveOutGetDevCapsW(i, ref caps, capsSize) == 0)
+            {
+                list.Add(new AudioDeviceInfo {
+                    Id = (int)i,
+                    Name = (caps.szPname ?? ("Device " + i)).TrimEnd('\0', ' '),
+                    Channels = caps.wChannels
+                });
+            }
+        }
+        return list;
+    }
+
+    public LookupBridgeAudio(uint deviceId = uint.MaxValue, ushort channelCount = 1, int blockCount = 3)
+    {
+        if (channelCount < 1 || channelCount > 2)
+            throw new ArgumentOutOfRangeException("channelCount");
+        if (blockCount < 2) blockCount = 2;
+        channels = channelCount;
+        blockBytes = BlockSize * channels * 2;
+        blocks = new Block[blockCount];
+        for (int i = 0; i < blockCount; i++) blocks[i] = new Block();
+
         try
         {
-            var format = new Format { Tag = 1, Channels = 1, Rate = LookupBridgeSignal.Rate,
-                BytesPerSecond = LookupBridgeSignal.Rate * 2, Alignment = 2, Bits = 16 };
+            ushort align = (ushort)(channels * 2);
+            var format = new Format {
+                Tag = 1,
+                Channels = channelCount,
+                Rate = LookupBridgeSignal.Rate,
+                BytesPerSecond = (uint)(LookupBridgeSignal.Rate * align),
+                Alignment = align,
+                Bits = 16
+            };
             IntPtr opened;
-            Check(waveOutOpen(out opened, uint.MaxValue, ref format,
+            Check(waveOutOpen(out opened, deviceId, ref format,
                 completed.SafeWaitHandle.DangerousGetHandle(), IntPtr.Zero, 0x00050000)); // CALLBACK_EVENT
             device = opened;
             foreach (Block block in blocks)
             {
-                block.Data = Marshal.AllocHGlobal(BlockSize * 2);
+                block.Data = Marshal.AllocHGlobal(blockBytes);
                 block.Header = Marshal.AllocHGlobal((int)HeaderSize);
-                var header = new Header { Data = block.Data, Length = BlockSize * 2 };
+                var header = new Header { Data = block.Data, Length = (uint)blockBytes };
                 Marshal.StructureToPtr(header, block.Header, false);
                 Check(waveOutPrepareHeader(device, block.Header, HeaderSize));
                 block.Prepared = true;
@@ -84,10 +143,39 @@ internal sealed class LookupBridgeAudio : IDisposable
     public void Write(short[] samples)
     {
         Block block = blocks[next];
-        Marshal.Copy(samples, 0, block.Data, BlockSize);
+        Marshal.Copy(samples, 0, block.Data, BlockSize * channels);
         Check(waveOutWrite(device, block.Header, HeaderSize));
         block.Queued = true;
         next = (next + 1) % blocks.Length;
+    }
+
+    public bool TryWrite(short[] samples)
+    {
+        Block block = blocks[next];
+        if (block.Queued && (Marshal.ReadInt32(block.Header, FlagsOffset) & HeaderDone) == 0)
+            return false;
+        Write(samples);
+        return true;
+    }
+
+    public static void PlayBlocking(uint deviceId, ushort channels, short[] pcmSamples)
+    {
+        int chunkShorts = BlockSize * channels;
+        var chunk = new short[chunkShorts];
+        using (var stopped = new ManualResetEvent(false))
+        using (var audio = new LookupBridgeAudio(deviceId, channels, 4))
+        {
+            for (int offset = 0; offset < pcmSamples.Length; offset += chunkShorts)
+            {
+                if (!audio.WaitForBlock(stopped)) break;
+                int copyLen = Math.Min(chunkShorts, pcmSamples.Length - offset);
+                Array.Copy(pcmSamples, offset, chunk, 0, copyLen);
+                if (copyLen < chunkShorts) Array.Clear(chunk, copyLen, chunkShorts - copyLen);
+                audio.Write(chunk);
+            }
+            // Wait briefly for queued blocks to finish playing before Dispose resets device.
+            Thread.Sleep(110);
+        }
     }
 
     public void Dispose()
@@ -109,9 +197,11 @@ internal sealed class LookupBridgeAudio : IDisposable
 
     private static void Check(uint result)
     {
-        if (result != 0) throw new IOException("Windows 오디오 출력 오류 (" + result + "). 기본 출력 장치를 확인하세요.");
+        if (result != 0) throw new IOException("Windows 오디오 출력 오류 (" + result + "). 출력 장치를 확인하세요.");
     }
 
+    [DllImport("winmm.dll")] private static extern uint waveOutGetNumDevs();
+    [DllImport("winmm.dll", CharSet = CharSet.Unicode)] private static extern uint waveOutGetDevCapsW(uint uDeviceID, ref WaveOutCapsW pwoc, uint cbwoc);
     [DllImport("winmm.dll")] private static extern uint waveOutOpen(out IntPtr device, uint id, ref Format format, IntPtr callback, IntPtr instance, uint flags);
     [DllImport("winmm.dll")] private static extern uint waveOutPrepareHeader(IntPtr device, IntPtr header, uint size);
     [DllImport("winmm.dll")] private static extern uint waveOutUnprepareHeader(IntPtr device, IntPtr header, uint size);
