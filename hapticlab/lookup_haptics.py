@@ -21,6 +21,11 @@ from .telemetry import (
 
 
 LOOKUP_SENSORS = ('handle_left', 'handle_right', 'seat')
+DEFAULT_HIGHPASS_HZ = {
+    'handle_left': 20.0,
+    'handle_right': 20.0,
+    'seat': 5.0,
+}
 
 
 @dataclass(frozen=True)
@@ -52,10 +57,11 @@ class LookupClipsBank:
 
 def _read_mono_wav(path, expected_rate=48000):
     with wave.open(str(path), 'rb') as source:
+        nframes = source.getnframes()
         if (source.getnchannels() != 1 or source.getsampwidth() != 2 or
-                source.getframerate() != expected_rate or source.getnframes() != expected_rate):
-            raise ValueError(f'48 kHz 1초 16비트 모노 WAV가 필요합니다: {path}')
-        raw = source.readframes(expected_rate)
+                source.getframerate() != expected_rate or nframes < expected_rate):
+            raise ValueError(f'48 kHz 16비트 모노 WAV(1초 이상)가 필요합니다: {path}')
+        raw = source.readframes(nframes)
     return np.frombuffer(raw, dtype='<i2').astype(np.float64) / 32767.0
 
 
@@ -92,6 +98,44 @@ def load_lookup_clips(clips_dir, sample_rate_hz=48000):
     return LookupClipsBank(tuple(bins), clips, sample_rate_hz)
 
 
+def _highpass_clip(wave_1d, sample_rate, cutoff_hz):
+    if cutoff_hz <= 0:
+        return wave_1d - np.mean(wave_1d)
+    centered = wave_1d - np.mean(wave_1d)
+    spec = np.fft.rfft(centered)
+    freqs = np.fft.rfftfreq(len(centered), 1.0 / sample_rate)
+    # Smooth raised-cosine roll-off around cutoff_hz to avoid ringing.
+    low = cutoff_hz * 0.75
+    high = cutoff_hz * 1.25
+    gain = np.where(
+        freqs <= low,
+        0.0,
+        np.where(
+            freqs >= high,
+            1.0,
+            0.5 * (1.0 - np.cos(np.pi * (freqs - low) / max(high - low, 1e-6))),
+        ),
+    )
+    return np.fft.irfft(spec * gain, n=len(centered))
+
+
+def _preprocess_sensor_clips(clips_2d, sample_rate, highpass_hz, target_rms, monotonic_speed):
+    processed = np.array([_highpass_clip(row, sample_rate, highpass_hz) for row in clips_2d], dtype=np.float64)
+    rms_values = np.sqrt(np.mean(processed ** 2, axis=1))
+    if monotonic_speed and len(rms_values) > 1:
+        # Preserve each bin's measured spectral texture while preventing speed-inversion dips
+        # (e.g. measured 45-50 km/h bin recorded on smoother pavement than 35-40 km/h).
+        target_curve = np.maximum.accumulate(rms_values)
+        for i in range(len(rms_values)):
+            if rms_values[i] > 1e-9 and target_curve[i] > rms_values[i]:
+                processed[i] *= target_curve[i] / rms_values[i]
+        rms_values = np.sqrt(np.mean(processed ** 2, axis=1))
+    ref_rms = float(np.max(rms_values))
+    if target_rms > 0 and ref_rms > 1e-9:
+        processed *= target_rms / ref_rms
+    return processed
+
+
 class LookupSurfaceRenderer:
     """Stream real measured speed-lookup clips modulated by live FH5 road/surface telemetry."""
 
@@ -100,20 +144,36 @@ class LookupSurfaceRenderer:
         bank,
         sensors=('seat',),
         gain=1.0,
-        peak_limit=0.25,
+        peak_limit=0.85,
         fade_ms=50.0,
         loop_overlap_ms=20.0,
-        surface_strength=0.8,
+        surface_strength=0.85,
         clamp_high_speed=False,
+        target_rms=0.20,
+        highpass_hz=None,
+        monotonic_speed=True,
+        soft_limit=True,
     ):
         if not sensors or any(sensor not in LOOKUP_SENSORS for sensor in sensors):
             raise ValueError(f'지원 센서를 선택하세요: {LOOKUP_SENSORS}')
+        if highpass_hz is None:
+            sensor_highpass = {s: DEFAULT_HIGHPASS_HZ[s] for s in sensors}
+        elif isinstance(highpass_hz, dict):
+            sensor_highpass = {}
+            for s in sensors:
+                val = highpass_hz.get(s, DEFAULT_HIGHPASS_HZ[s])
+                finite_number(val, f'highpass_hz[{s}]', 0)
+                sensor_highpass[s] = float(val)
+        else:
+            finite_number(highpass_hz, 'highpass_hz', 0)
+            sensor_highpass = {s: float(highpass_hz) for s in sensors}
         for name, value in (
             ('gain', gain),
             ('peak_limit', peak_limit),
             ('fade_ms', fade_ms),
             ('loop_overlap_ms', loop_overlap_ms),
             ('surface_strength', surface_strength),
+            ('target_rms', target_rms),
         ):
             finite_number(value, name, 0)
         if not 0 < peak_limit <= 1:
@@ -125,8 +185,19 @@ class LookupSurfaceRenderer:
         self.peak_limit = float(peak_limit)
         self.surface_strength = float(surface_strength)
         self.clamp_high_speed = bool(clamp_high_speed)
+        self.soft_limit = bool(soft_limit)
         self.fade_frames = max(1, round(fade_ms * self.sample_rate / 1000.0))
         self.loop_overlap = max(2, round(loop_overlap_ms * self.sample_rate / 1000.0))
+        self._clips = {
+            sensor: _preprocess_sensor_clips(
+                bank.clips[sensor],
+                self.sample_rate,
+                highpass_hz=sensor_highpass[sensor],
+                target_rms=target_rms,
+                monotonic_speed=monotonic_speed,
+            )
+            for sensor in self.sensors
+        }
 
         n_bins = len(bank.bins)
         self._gains = np.zeros(n_bins, dtype=np.float64)
@@ -140,7 +211,16 @@ class LookupSurfaceRenderer:
         self._smooth_mult = np.ones(len(self.sensors), dtype=np.float64)
         self._kerb_phase = np.zeros(len(self.sensors), dtype=np.float64)
 
-    def _channel_excitation(self, sample):
+    @staticmethod
+    def _surface_material_score(rumble_value):
+        val = abs(rumble_value)
+        if val >= 0.30:
+            return 1.0   # Rough off-road / heavy gravel (FH5 0.6 tier)
+        if val >= 0.05:
+            return 0.45  # Dirt / unpaved road (FH5 0.12 tier)
+        return 0.0       # Smooth asphalt (FH5 0.0 tier)
+
+    def _channel_excitation(self, sample, bin_idx=None):
         # Compute per-wheel suspension velocity (m/s) when consecutive FH5 frames exist.
         susp_vel = [0.0, 0.0, 0.0, 0.0]
         if self._prev_ts is not None and self._prev_susp is not None:
@@ -151,15 +231,29 @@ class LookupSurfaceRenderer:
         self._prev_ts = sample.timestamp_ms
         self._prev_susp = sample.susp_m
 
-        wheel_excite = [
-            min(1.0, 0.7 * abs(sample.surface_rumble[i]) + 1.8 * susp_vel[i])
-            for i in range(4)
-        ]
+        # Speed gate prevents static off-road SurfaceRumble=0.12 from shaking while stopped.
+        move_gate = min(1.0, max(0.0, (sample.speed_kmh - 1.5) / 8.5))
+        max_upper = float(self.bank.bins[-1].upper_kmh)
+        if bin_idx is not None and 0 <= bin_idx < len(self.bank.bins) and sample.speed_kmh >= 5.0 and sample.speed_kmh < max_upper:
+            bin_mid = 0.5 * (self.bank.bins[bin_idx].lower_kmh + self.bank.bins[bin_idx].upper_kmh)
+            speed_scale = min(1.10, max(0.90, math.sqrt(sample.speed_kmh / max(bin_mid, 1e-6))))
+        elif self.clamp_high_speed and sample.speed_kmh >= max_upper:
+            speed_scale = min(1.96, math.sqrt(sample.speed_kmh / max(max_upper, 1e-6)))
+        else:
+            speed_scale = 1.0
+
+        wheel_excite = []
+        for i in range(4):
+            mat_score = self._surface_material_score(sample.surface_rumble[i])
+            susp_score = math.tanh(susp_vel[i] / 0.35)
+            wheel_excite.append(move_gate * min(1.0, 0.55 * mat_score + 0.65 * susp_score))
+
         # 4-wheel -> 3-sensor spatial mapping: FL->handle_left, FR->handle_right, RL/RR+AccelY->seat.
+        accel_score = move_gate * math.tanh(abs(sample.accel_y) / 10.0)
         per_sensor_excite = {
             'handle_left': wheel_excite[0],
             'handle_right': wheel_excite[1],
-            'seat': min(1.0, 0.5 * (wheel_excite[2] + wheel_excite[3]) + min(0.5, abs(sample.accel_y) / 12.0)),
+            'seat': min(1.0, 0.5 * (wheel_excite[2] + wheel_excite[3]) + 0.45 * accel_score),
         }
         per_sensor_kerb = {
             'handle_left': int(sample.rumble_strip[0] != 0),
@@ -167,7 +261,7 @@ class LookupSurfaceRenderer:
             'seat': int(sample.rumble_strip[2] != 0 or sample.rumble_strip[3] != 0),
         }
         return (
-            [round(1.0 + self.surface_strength * per_sensor_excite[s], 4) for s in self.sensors],
+            [round(speed_scale * (1.0 + self.surface_strength * per_sensor_excite[s]), 4) for s in self.sensors],
             [per_sensor_kerb[s] for s in self.sensors],
         )
 
@@ -177,7 +271,7 @@ class LookupSurfaceRenderer:
             self._prev_susp = None
             return None
         bin_idx = self.bank.select_index(sample.speed_kmh, self.clamp_high_speed)
-        multipliers, kerbs = self._channel_excitation(sample)
+        multipliers, kerbs = self._channel_excitation(sample, bin_idx)
         if bin_idx is None:
             return {
                 'bin_index': -1,
@@ -206,8 +300,9 @@ class LookupSurfaceRenderer:
             self._fade_pos = 0
 
         rate = self.sample_rate
+        clip_len = self._clips[self.sensors[0]].shape[1]
         overlap = self.loop_overlap
-        period = rate - overlap
+        period = clip_len - overlap
         idx_arr = np.arange(frames, dtype=np.int64)
         positions = overlap + ((self._position - overlap) + idx_arr) % period
         self._position = int(overlap + ((self._position - overlap) + frames) % period)
@@ -245,7 +340,7 @@ class LookupSurfaceRenderer:
         ramp = (idx_arr + 1) / float(frames)
 
         for ch, sensor in enumerate(self.sensors):
-            clips = self.bank.clips[sensor]
+            clips = self._clips[sensor]
             if len(active_bins):
                 sig = np.zeros(frames, dtype=np.float64)
                 for b in active_bins:
@@ -266,10 +361,12 @@ class LookupSurfaceRenderer:
                 kerb_hz = min(55.0, max(12.0, abs(speed_mps) / 0.35))
                 phases = self._kerb_phase[ch] + 2.0 * np.pi * kerb_hz * (idx_arr + 1) / rate
                 self._kerb_phase[ch] = float(phases[-1] % (2.0 * np.pi))
-                sig += (0.06 * self.gain) * np.sin(phases)
+                sig += (0.12 * self.gain) * np.sin(phases)
 
             output[:, ch] = sig
 
+        if self.soft_limit:
+            output = self.peak_limit * np.tanh(output / self.peak_limit)
         return np.clip(output, -self.peak_limit, self.peak_limit).astype(np.float32)
 
 

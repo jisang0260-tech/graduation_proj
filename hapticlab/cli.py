@@ -145,9 +145,12 @@ def make_parser():
     p.add_argument('--seconds', type=float)
     p.add_argument('--timeout-s', type=float, default=0.5)
     p.add_argument('--gain', type=float, default=1.0)
-    p.add_argument('--peak-limit', type=float, default=0.25)
-    p.add_argument('--surface-strength', type=float, default=0.8)
-    p.add_argument('--clamp-high-speed', action='store_true', help='50 km/h 초과 시 최고 실측 구간(45-50)으로 유지')
+    p.add_argument('--peak-limit', type=float, default=0.85)
+    p.add_argument('--target-rms', type=float, default=0.20)
+    p.add_argument('--highpass-hz', type=float, default=20.0, help='핸들 하이패스 컷오프 Hz (기본 20.0)')
+    p.add_argument('--seat-highpass-hz', type=float, default=5.0, help='시트 하이패스 컷오프 Hz (기본 5.0)')
+    p.add_argument('--surface-strength', type=float, default=0.85)
+    p.add_argument('--clamp-high-speed', action='store_true', help='실측 최고 구간 초과 시 ISO 8608 연속 스케일링 확장')
     p = commands.add_parser('replay-fh5', help='오픈/녹화 FH5 데이터(.pcap/.bin/.csv)를 실시간 UDP 패킷으로 재전송')
     p.add_argument('--input', required=True, help='입력 .pcap, .bin 또는 .csv 경로')
     p.add_argument('--host', default='127.0.0.1')
@@ -241,6 +244,12 @@ def main(argv=None):
                 peak_limit=args.peak_limit,
                 surface_strength=args.surface_strength,
                 clamp_high_speed=args.clamp_high_speed,
+                target_rms=args.target_rms,
+                highpass_hz={
+                    'handle_left': args.highpass_hz,
+                    'handle_right': args.highpass_hz,
+                    'seat': args.seat_highpass_hz,
+                },
             )
             sink = (WavSink(args.wav, audio.sample_rate, len(audio.sensors)) if args.sink == 'wav' else
                     DeviceSink(args.audio_device, audio.sample_rate, len(audio.sensors)) if args.sink == 'audio' else NullSink())

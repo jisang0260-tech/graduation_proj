@@ -78,7 +78,7 @@ class LookupHapticsTests(unittest.TestCase):
                 timestamp_ms=120,
                 speed_kmh=22.0,
                 accel_y=0.0,
-                surface_rumble=(1.0, 0.0, 0.0, 0.0),
+                surface_rumble=(0.6, 0.0, 0.0, 0.0),
                 susp_m=(0.02, 0.0, 0.0, 0.0),
                 rumble_strip=(1, 0, 0, 0),
             ))
@@ -89,6 +89,18 @@ class LookupHapticsTests(unittest.TestCase):
             self.assertLessEqual(float(np.max(np.abs(rough_block))), 0.250001)
             self.assertGreater(float(np.sqrt(np.mean(rough_block[:, 0] ** 2))),
                                float(np.sqrt(np.mean(base_block[:, 0] ** 2))))
+
+            # Stopped vehicle must gate out static off-road SurfaceRumble=0.12.
+            stopped_dirt = parse_packet(build_fh5_packet(
+                timestamp_ms=140,
+                speed_kmh=0.5,
+                accel_y=0.0,
+                surface_rumble=(0.12, 0.12, 0.12, 0.12),
+                susp_m=(0.02, 0.0, 0.0, 0.0),
+                rumble_strip=(0, 0, 0, 0),
+            ))
+            stopped_cond = renderer.condition_for_telemetry(stopped_dirt)
+            self.assertEqual(stopped_cond['surface_gain'], [1.0, 1.0, 1.0])
 
             # Silence cleanly after telemetry stops.
             for _ in range(8):
@@ -169,6 +181,67 @@ class LookupHapticsTests(unittest.TestCase):
             self.assertLessEqual(float(np.max(np.abs(pcm))), 0.2501)
             # Tail should have faded cleanly to silence after UDP stream ended.
             self.assertTrue(np.all(pcm[-480:] == 0))
+
+    def test_per_sensor_highpass_and_continuous_iso8608_scaling(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / 'clips'
+            root.mkdir(parents=True, exist_ok=True)
+            rate = 48000
+            t = np.arange(rate, dtype=np.float64) / rate
+            sig_mix = 0.15 * np.sin(2.0 * np.pi * 10.0 * t) + 0.05 * np.sin(2.0 * np.pi * 60.0 * t)
+            pcm = np.rint(sig_mix * 32767).astype('<i2')
+            rows = [
+                (0, 5, '00_05_kmh'),
+                (20, 25, '20_25_kmh'),
+                (60, 65, '60_65_kmh'),
+            ]
+            manifest = []
+            for lower, upper, name in rows:
+                manifest.append('\t'.join([
+                    str(lower), str(upper), name, 'rec1', '1', '0.000', '1.000', '2', 'strict',
+                ]))
+                for sensor in LOOKUP_SENSORS:
+                    with wave.open(str(root / f'{sensor}_{name}.wav'), 'wb') as out:
+                        out.setparams((1, 2, rate, 0, 'NONE', 'not compressed'))
+                        out.writeframes(pcm.tobytes())
+            (root / 'clips.tsv').write_text('\n'.join(manifest) + '\n', encoding='utf-8')
+
+            bank = load_lookup_clips(root)
+            renderer = LookupSurfaceRenderer(
+                bank,
+                sensors=('handle_left', 'seat'),
+                clamp_high_speed=True,
+                monotonic_speed=False,
+                target_rms=0.20,
+            )
+            hl_10hz = float(np.abs(np.fft.rfft(renderer._clips['handle_left'][1])[10]))
+            seat_10hz = float(np.abs(np.fft.rfft(renderer._clips['seat'][1])[10]))
+            self.assertLess(hl_10hz, 1.0)
+            self.assertGreater(seat_10hz, 1000.0)
+
+            def smooth_pkt(ts, spd):
+                return parse_packet(build_fh5_packet(
+                    timestamp_ms=ts,
+                    speed_kmh=spd,
+                    accel_y=0.0,
+                    surface_rumble=(0.0, 0.0, 0.0, 0.0),
+                    susp_m=(0.0, 0.0, 0.0, 0.0),
+                    rumble_strip=(0, 0, 0, 0),
+                ))
+
+            # Intra-bin continuous scaling within 20-25 km/h.
+            g_lo = renderer.condition_for_telemetry(smooth_pkt(100, 20.5))['surface_gain'][1]
+            g_hi = renderer.condition_for_telemetry(smooth_pkt(120, 24.5))['surface_gain'][1]
+            self.assertGreater(g_hi, g_lo)
+
+            # High-speed ISO 8608 scaling above 65 km/h (exceeds old 1.45 cap up to 1.96).
+            g_80 = renderer.condition_for_telemetry(smooth_pkt(140, 80.0))['surface_gain'][1]
+            g_150 = renderer.condition_for_telemetry(smooth_pkt(160, 150.0))['surface_gain'][1]
+            g_250 = renderer.condition_for_telemetry(smooth_pkt(180, 250.0))['surface_gain'][1]
+            self.assertGreater(g_150, g_80)
+            self.assertGreater(g_250, g_150)
+            self.assertGreater(g_250, 1.45)
+            self.assertLessEqual(g_250, 1.9601)
 
 
 if __name__ == '__main__':
